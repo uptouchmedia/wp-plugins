@@ -1,0 +1,41 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: PHP ${{ matrix.php }} syntax
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ["7.2", "8.4"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Check syntax
+        run: find plugins -name '*.php' -print0 | xargs -0 -n1 php -l
+
+  seo-hub-connector:
+    name: seo-hub-connector with ${{ matrix.seo }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seo: [none, wordpress-seo, seo-by-rank-math, wp-seopress, autodescription, all-in-one-seo-pack, slim-seo]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run against WordPress Playground
+        run: tests/seo-hub-connector/run.sh ${{ matrix.seo }}

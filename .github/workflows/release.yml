@@ -1,0 +1,77 @@
+name: Release
+
+# Push a tag named "<plugin-slug>/v<version>", e.g. seo-hub-connector/v0.3.0.
+on:
+  push:
+    tags: ["*/v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the tag
+        id: tag
+        run: |
+          tag="$GITHUB_REF_NAME"
+          slug="${tag%/v*}"
+          version="${tag##*/v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ ! -f "plugins/$slug/$slug.php" ]; then
+            echo "::error::Tag '$tag' must be <plugin-slug>/v<major.minor.patch> for a folder in plugins/"; exit 1
+          fi
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check the version matches the tag
+        env:
+          SLUG: ${{ steps.tag.outputs.slug }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          header="$(bin/plugin-version.sh "$SLUG")"
+          [ "$header" = "$VERSION" ] || { echo "::error::Plugin header says $header, tag says $VERSION"; exit 1; }
+          if grep -qE "define\( *'[A-Z_]+_VERSION', *'[^']+' *\)" "plugins/$SLUG/$SLUG.php"; then
+            grep -qE "define\( *'[A-Z_]+_VERSION', *'$VERSION' *\)" "plugins/$SLUG/$SLUG.php" \
+              || { echo "::error::The *_VERSION constant does not say $VERSION"; exit 1; }
+          fi
+          readme="plugins/$SLUG/readme.txt"
+          grep -qE "^Stable tag: *$VERSION\s*$" "$readme" \
+            || { echo "::error::readme.txt Stable tag does not say $VERSION"; exit 1; }
+          # The update manifest takes these from readme.txt; the plugin header must agree.
+          for field in "Requires at least" "Requires PHP"; do
+            in_readme="$(sed -nE "s/^$field:[[:space:]]*([0-9.]+).*/\1/p" "$readme" | head -1)"
+            in_header="$(sed -nE "s/^[[:space:]]*\*?[[:space:]]*$field:[[:space:]]*([0-9.]+).*/\1/p" "plugins/$SLUG/$SLUG.php" | head -1)"
+            [ "$in_readme" = "$in_header" ] || { echo "::error::$field is '$in_header' in the plugin header but '$in_readme' in readme.txt"; exit 1; }
+          done
+
+      - name: Take the release notes from CHANGELOG.md
+        env:
+          SLUG: ${{ steps.tag.outputs.slug }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '$0 == "## " v {on=1; next} /^## / {on=0} on' "plugins/$SLUG/CHANGELOG.md" > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no '## $VERSION' section"; exit 1; }
+
+      - name: Build the zip and its manifest
+        run: |
+          bin/build.sh "${{ steps.tag.outputs.slug }}"
+          bin/manifest.sh "${{ steps.tag.outputs.slug }}"
+          cat "dist/${{ steps.tag.outputs.slug }}.json"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLUG: ${{ steps.tag.outputs.slug }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/$SLUG.zip" "dist/$SLUG.json" \
+            --title "$SLUG $VERSION" --notes-file notes.md --verify-tag --latest=false

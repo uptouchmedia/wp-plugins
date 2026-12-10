@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Integration test for seo-hub-connector against a real WordPress (Playground).
+# Usage: tests/seo-hub-connector/run.sh <wordpress.org SEO plugin slug | none>
+set -uo pipefail
+
+SEO="${1:-none}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$ROOT/tests/seo-hub-connector"
+PORT="${PORT:-9400}"
+BASE="http://127.0.0.1:$PORT"
+CLI="@wp-playground/cli@3.1.66"
+WORK="$(mktemp -d)"
+FAILED=0
+
+case "$SEO" in
+  none) EXPECT_PLUGIN=none; SUPPORTED=true ;;
+  wordpress-seo) EXPECT_PLUGIN=yoast; SUPPORTED=true ;;
+  seo-by-rank-math) EXPECT_PLUGIN=rankmath; SUPPORTED=true ;;
+  wp-seopress) EXPECT_PLUGIN=seopress; SUPPORTED=true ;;
+  autodescription) EXPECT_PLUGIN=seoframework; SUPPORTED=true ;;
+  all-in-one-seo-pack) EXPECT_PLUGIN=aioseo; SUPPORTED=false ;;
+  slim-seo) EXPECT_PLUGIN=slimseo; SUPPORTED=false ;;
+  *) echo "Unknown SEO plugin: $SEO" >&2; exit 2 ;;
+esac
+
+pass() { echo "  ok    $1"; }
+fail() { echo "  FAIL  $1"; FAILED=1; }
+check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected '$3', got '$2')"; fi; }
+
+node "$HERE/make-blueprint.mjs" "$SEO" > "$WORK/blueprint.json"
+npx --yes "$CLI" server --port="$PORT" \
+  --mount="$ROOT/plugins/seo-hub-connector:/wordpress/wp-content/plugins/seo-hub-connector" \
+  --blueprint="$WORK/blueprint.json" > "$WORK/server.log" 2>&1 &
+SERVER=$!
+# npx starts the server as a child process: stop both.
+trap 'pkill -P $SERVER 2>/dev/null; kill $SERVER 2>/dev/null; rm -rf "$WORK"' EXIT
+
+for _ in $(seq 1 120); do
+  curl -sf "$BASE/wp-content/uploads/seo-hub-test.json" -o "$WORK/setup.json" && break
+  sleep 3
+done
+if [ ! -s "$WORK/setup.json" ]; then
+  echo "Playground did not start. Server log:"; cat "$WORK/server.log"; exit 1
+fi
+
+ADMIN="admin:$(jq -r .admin_pw "$WORK/setup.json")"
+SUB="sub:$(jq -r .sub_pw "$WORK/setup.json")"
+PAGE="$(jq -r .page_id "$WORK/setup.json")"
+PAGE_URL="$(jq -r .page_url "$WORK/setup.json")"
+API="$BASE/wp-json/seo-hub/v1"
+TITLE="Custom Cakes in Wuse 2 SEOHUBTITLE"
+DESC="Order custom celebration cakes baked fresh every morning SEOHUBDESC"
+code() { curl -s -o "$WORK/body" -w "%{http_code}" "$@"; }
+# Follows redirects, and fails the run outright if the page is empty, so the
+# "not printed" checks below can never pass by reading nothing.
+page_html() {
+  local html
+  local sep='?'
+  case "$PAGE_URL" in *\?*) sep='&' ;; esac
+  html="$(curl -sL "$PAGE_URL${sep}t=$RANDOM")"
+  case "$html" in *"</html>"*) printf '%s' "$html" ;; *) echo "  FAIL  could not load $PAGE_URL" >&2; FAILED=1; printf 'PAGE-NOT-LOADED' ;; esac
+}
+
+echo "== $SEO"
+echo "Status endpoint"
+check "anonymous is refused" "$(code "$API/status")" 401
+check "subscriber is refused" "$(code -u "$SUB" "$API/status")" 403
+check "admin is allowed" "$(code -u "$ADMIN" "$API/status")" 200
+check "reports the installed version" "$(jq -r .version "$WORK/body")" "$("$ROOT/bin/plugin-version.sh" seo-hub-connector)"
+check "detects the SEO plugin" "$(jq -r .seo_plugin "$WORK/body")" "$EXPECT_PLUGIN"
+check "reports support" "$(jq -r .supported "$WORK/body")" "$SUPPORTED"
+
+echo "Writing"
+check "missing post is 404" "$(code -u "$ADMIN" "$API/meta/999999")" 404
+check "subscriber cannot write" \
+  "$(code -u "$SUB" -X POST -H 'Content-Type: application/json' -d "{\"title\":\"x\"}" "$API/meta/$PAGE")" 403
+STATUS="$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' \
+  -d "{\"title\":\"$TITLE\",\"description\":\"$DESC\"}" "$API/meta/$PAGE")"
+if [ "$SUPPORTED" = false ]; then
+  check "unsupported SEO plugin refuses the write" "$STATUS" 409
+  code -u "$ADMIN" "$API/meta/$PAGE" > /dev/null
+  check "nothing was stored" "$(jq -r .title "$WORK/body")" ""
+  page_html > "$WORK/page.html"
+  grep -q "SEOHUBDESC" "$WORK/page.html" && fail "no description printed" || pass "no description printed"
+else
+  check "admin write accepted" "$STATUS" 200
+  VARS='Cakes %%sep%% %category% 100%ABV %e9'
+  code -u "$ADMIN" -X POST -H 'Content-Type: application/json' \
+    -d "$(jq -n --arg t "$VARS" '{title: $t}')" "$API/meta/$PAGE" > /dev/null
+  # SEO plugins run their own cleaning on their fields (Yoast removes "%xx"
+  # unless it is part of a %%variable%%), so exact checks apply to the
+  # connector's own fields only. For the others, show what was stored.
+  if [ "$SEO" = none ]; then
+    check "keeps SEO plugin variables and % signs" "$(jq -r .title "$WORK/body")" "$VARS"
+  else
+    echo "  info  $SEO stored '$VARS' as '$(jq -r .title "$WORK/body")'"
+  fi
+  code -u "$ADMIN" -X POST -H 'Content-Type: application/json' \
+    -d "$(jq -n --arg t "  <b>Two</b>
+lines I <3 cakes & tea  " '{title: $t}')" "$API/meta/$PAGE" > /dev/null
+  if [ "$SEO" = none ]; then
+    check "strips tags and line breaks, keeps a lone <" "$(jq -r .title "$WORK/body")" "Two lines I <3 cakes & tea"
+  else
+    echo "  info  $SEO stored a tagged two-line title as '$(jq -r .title "$WORK/body")'"
+  fi
+  code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"title\":\"$TITLE\"}" "$API/meta/$PAGE" > /dev/null
+  check "write returns the stored title" "$(jq -r .title "$WORK/body")" "$TITLE"
+  check "read back" "$(code -u "$ADMIN" "$API/meta/$PAGE")" 200
+  check "read returns the description" "$(jq -r .description "$WORK/body")" "$DESC"
+
+  echo "Rendered page"
+  page_html > "$WORK/page.html"
+  HTML="$(cat "$WORK/page.html")"
+  TITLE_TAG="$(printf '%s' "$HTML" | tr '\n' ' ' | grep -o '<title>[^<]*</title>' | head -1)"
+  case "$TITLE_TAG" in *SEOHUBTITLE*) pass "custom title is shown ($TITLE_TAG)" ;; *) fail "custom title is shown (got '$TITLE_TAG')" ;; esac
+  COUNT="$(printf '%s' "$HTML" | grep -o 'name="description"[^>]*' | grep -c SEOHUBDESC)"
+  check "description printed exactly once" "$COUNT" 1
+  ALL_DESC="$(printf '%s' "$HTML" | grep -o '<meta[^>]*name="description"[^>]*>' | wc -l | tr -d ' ')"
+  check "only one description tag on the page" "$ALL_DESC" 1
+
+  echo "Clearing"
+  check "clear description" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d '{"description":""}' "$API/meta/$PAGE")" 200
+  check "description is empty" "$(jq -r .description "$WORK/body")" ""
+  check "title is untouched" "$(jq -r .title "$WORK/body")" "$TITLE"
+  page_html > "$WORK/page.html"
+  grep -q "SEOHUBDESC" "$WORK/page.html" && fail "cleared description is gone from the page" || pass "cleared description is gone from the page"
+fi
+
+echo "Updates"
+check "update check runs" "$(code -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/update-check")" 200
+check "offers the newest usable release, found on page 2" "$(jq -r .offered "$WORK/body")" 0.4.0
+check "with its zip" "$(jq -r .package "$WORK/body")" \
+  "https://github.com/uptouchmedia/wp-plugins/releases/download/seo-hub-connector/v0.4.0/seo-hub-connector.zip"
+check "with the PHP minimum from its manifest" "$(jq -r .requires_php "$WORK/body")" 7.4
+check "leaves other plugins alone" "$(jq -r .foreign_result "$WORK/body")" false
+check "reads two pages of releases" "$(jq -r .api_calls "$WORK/body")" 2
+check "reads the manifest once" "$(jq -r .manifest_calls "$WORK/body")" 1
+
+if [ "$FAILED" != 0 ]; then
+  echo "Some checks failed. Server log:"; tail -40 "$WORK/server.log"; exit 1
+fi
+echo "All checks passed."
