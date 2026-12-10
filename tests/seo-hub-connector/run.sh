@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Integration test for seo-hub-connector against a real WordPress (Playground).
 # Usage: tests/seo-hub-connector/run.sh <wordpress.org SEO plugin slug | none>
+# Needs Node 24.18+ (required by the Playground CLI) and jq.
 set -uo pipefail
 
 SEO="${1:-none}"
@@ -35,12 +36,21 @@ SERVER=$!
 # npx starts the server as a child process: stop both.
 trap 'pkill -P $SERVER 2>/dev/null; kill $SERVER 2>/dev/null; rm -rf "$WORK"' EXIT
 
+# Ready once the blueprint's setup step has written its JSON (an early reply
+# can be an empty 200 while Playground is still booting).
+READY=0
 for _ in $(seq 1 120); do
-  curl -sf "$BASE/wp-content/uploads/seo-hub-test.json" -o "$WORK/setup.json" && break
+  if ! kill -0 "$SERVER" 2>/dev/null; then echo "The Playground server exited."; break; fi
+  if curl -sf "$BASE/wp-content/uploads/seo-hub-test.json" -o "$WORK/setup.json" \
+    && jq -e '.admin_pw and .page_url' "$WORK/setup.json" > /dev/null 2>&1; then
+    READY=1; break
+  fi
   sleep 3
 done
-if [ ! -s "$WORK/setup.json" ]; then
-  echo "Playground did not start. Server log:"; cat "$WORK/server.log"; exit 1
+if [ "$READY" != 1 ]; then
+  echo "Playground did not start. Last reply for the setup file:"
+  curl -s -o /dev/null -w "HTTP %{http_code}, %{size_download} bytes\n" "$BASE/wp-content/uploads/seo-hub-test.json" || true
+  echo "Server log:"; grep -v EBADENGINE "$WORK/server.log" | tail -60; exit 1
 fi
 
 ADMIN="admin:$(jq -r .admin_pw "$WORK/setup.json")"

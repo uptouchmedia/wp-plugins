@@ -33,7 +33,7 @@ Versions follow [semantic versioning](https://semver.org): patch for fixes, mino
 
 Every push runs the Test workflow: a PHP syntax check on the oldest and newest supported PHP, and integration tests against a real WordPress in [WordPress Playground](https://wordpress.github.io/wordpress-playground/).
 
-To run one integration test locally (needs Node 20.18+ and `jq`):
+To run one integration test locally (needs Node 24.18+ and `jq`):
 
 ```bash
 tests/seo-hub-connector/run.sh wordpress-seo
