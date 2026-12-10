@@ -23,6 +23,29 @@ add_action(
 				'callback'            => 'seo_hub_test_update_check',
 			)
 		);
+		// The page's All in One SEO row and post meta mirror, to check what a write changed.
+		register_rest_route(
+			'seo-hub-test/v1',
+			'/aioseo/(?P<id>\\d+)',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => function () {
+					return current_user_can( 'edit_posts' );
+				},
+				'callback'            => function ( WP_REST_Request $request ) {
+					$id  = (int) $request['id'];
+					$row = \AIOSEO\Plugin\Common\Models\Post::getPost( $id );
+					return array(
+						'title'            => $row->title,
+						'description'      => $row->description,
+						'robots_noindex'   => (bool) $row->robots_noindex,
+						'og_title'         => $row->og_title,
+						'meta_title'       => get_post_meta( $id, '_aioseo_title', true ),
+						'meta_description' => get_post_meta( $id, '_aioseo_description', true ),
+					);
+				},
+			)
+		);
 	}
 );
 
@@ -43,15 +66,16 @@ function seo_hub_test_update_check() {
 		$page1[] = $release( "other-plugin/v1.0.$i", array( 'other-plugin.zip' => null ) );
 	}
 	// Page 2: this plugin's releases, with the cases the updater must skip.
+	// Versions sit far above the real one so an update is always due.
 	$page2 = array(
-		$release( 'seo-hub-connector/v0.9.0', $ours, array( 'draft' => true ) ),
-		$release( 'seo-hub-connector/v0.8.0', $ours, array( 'prerelease' => true ) ),
-		$release( 'seo-hub-connector/v0.7.0', array() ),
-		$release( 'seo-hub-connector/v0.6.0', array( 'seo-hub-connector.zip' => 'https://example.test/seo-hub-connector.zip' ) ),
-		$release( 'seo-hub-connector/v0.4.0', $ours, array( 'html_url' => 'https://example.test/0.4.0', 'body' => 'Notes' ) ),
-		$release( 'seo-hub-connector/v0.3.5', $ours ),
+		$release( 'seo-hub-connector/v90.9.0', $ours, array( 'draft' => true ) ),
+		$release( 'seo-hub-connector/v90.8.0', $ours, array( 'prerelease' => true ) ),
+		$release( 'seo-hub-connector/v90.7.0', array() ),
+		$release( 'seo-hub-connector/v90.6.0', array( 'seo-hub-connector.zip' => 'https://example.test/seo-hub-connector.zip' ) ),
+		$release( 'seo-hub-connector/v90.4.0', $ours, array( 'html_url' => 'https://example.test/90.4.0', 'body' => 'Notes' ) ),
+		$release( 'seo-hub-connector/v90.3.5', $ours ),
 	);
-	$manifest = array( 'version' => '0.4.0', 'requires' => '5.8', 'requires_php' => '7.4', 'tested' => '6.9' );
+	$manifest = array( 'version' => '90.4.0', 'requires' => '5.8', 'requires_php' => '7.4', 'tested' => '6.9' );
 
 	$api_calls      = 0;
 	$manifest_calls = 0;
@@ -64,7 +88,7 @@ function seo_hub_test_update_check() {
 			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
 			return $reply( '1' === ( isset( $query['page'] ) ? $query['page'] : '1' ) ? $page1 : $page2 );
 		}
-		if ( $download . 'seo-hub-connector/v0.4.0/seo-hub-connector.json' === $url ) {
+		if ( $download . 'seo-hub-connector/v90.4.0/seo-hub-connector.json' === $url ) {
 			++$manifest_calls;
 			return $reply( $manifest );
 		}

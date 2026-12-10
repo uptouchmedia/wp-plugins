@@ -19,7 +19,7 @@ case "$SEO" in
   seo-by-rank-math) EXPECT_PLUGIN=rankmath; SUPPORTED=true ;;
   wp-seopress) EXPECT_PLUGIN=seopress; SUPPORTED=true ;;
   autodescription) EXPECT_PLUGIN=seoframework; SUPPORTED=true ;;
-  all-in-one-seo-pack) EXPECT_PLUGIN=aioseo; SUPPORTED=false ;;
+  all-in-one-seo-pack) EXPECT_PLUGIN=aioseo; SUPPORTED=true ;;
   slim-seo) EXPECT_PLUGIN=slimseo; SUPPORTED=false ;;
   *) echo "Unknown SEO plugin: $SEO" >&2; exit 2 ;;
 esac
@@ -134,13 +134,24 @@ lines I <3 cakes & tea  " '{title: $t}')" "$API/meta/$PAGE" > /dev/null
   check "title is untouched" "$(jq -r .title "$WORK/body")" "$TITLE"
   page_html > "$WORK/page.html"
   grep -q "SEOHUBDESC" "$WORK/page.html" && fail "cleared description is gone from the page" || pass "cleared description is gone from the page"
+
+  if [ "$SEO" = all-in-one-seo-pack ]; then
+    echo "All in One SEO's own record"
+    check "row read" "$(code -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/aioseo/$PAGE")" 200
+    check "title saved in its table" "$(jq -r .title "$WORK/body")" "$TITLE"
+    check "cleared description is empty (null) in its table" "$(jq -r .description "$WORK/body")" null
+    check "post meta mirror has the title" "$(jq -r .meta_title "$WORK/body")" "$TITLE"
+    check "post meta mirror has no description" "$(jq -r .meta_description "$WORK/body")" ""
+    check "noindex setting untouched" "$(jq -r .robots_noindex "$WORK/body")" true
+    check "social title untouched" "$(jq -r .og_title "$WORK/body")" KEEP-OG-TITLE
+  fi
 fi
 
 echo "Updates"
 check "update check runs" "$(code -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/update-check")" 200
-check "offers the newest usable release, found on page 2" "$(jq -r .offered "$WORK/body")" 0.4.0
+check "offers the newest usable release, found on page 2" "$(jq -r .offered "$WORK/body")" 90.4.0
 check "with its zip" "$(jq -r .package "$WORK/body")" \
-  "https://github.com/uptouchmedia/wp-plugins/releases/download/seo-hub-connector/v0.4.0/seo-hub-connector.zip"
+  "https://github.com/uptouchmedia/wp-plugins/releases/download/seo-hub-connector/v90.4.0/seo-hub-connector.zip"
 check "with the PHP minimum from its manifest" "$(jq -r .requires_php "$WORK/body")" 7.4
 check "leaves other plugins alone" "$(jq -r .foreign_result "$WORK/body")" false
 check "reads two pages of releases" "$(jq -r .api_calls "$WORK/body")" 2

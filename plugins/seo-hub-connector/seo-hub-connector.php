@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       SEO Hub Connector
  * Plugin URI:        https://github.com/uptouchmedia/wp-plugins/tree/main/plugins/seo-hub-connector
- * Description:       Lets your SEO Hub dashboard read and update SEO titles and meta descriptions. Works with Yoast SEO, Rank Math, SEOPress and The SEO Framework, or outputs the tags itself when no SEO plugin is active.
- * Version:           0.3.0
+ * Description:       Lets your SEO Hub dashboard read and update SEO titles and meta descriptions. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
+ * Version:           0.4.0
  * Requires at least: 5.8
  * Requires PHP:      7.2
  * Author:            Uptouch Media
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SEO_HUB_CONNECTOR_VERSION', '0.3.0' );
+define( 'SEO_HUB_CONNECTOR_VERSION', '0.4.0' );
 define( 'SEO_HUB_CONNECTOR_FILE', __FILE__ );
 
 require_once __DIR__ . '/includes/class-uptouch-plugin-updater.php';
@@ -56,7 +56,74 @@ function seo_hub_seo_plugin() {
  * write to yet. Nothing is written or printed then, so tags are never doubled.
  */
 function seo_hub_supported() {
-	return ! in_array( seo_hub_seo_plugin(), array( 'aioseo', 'slimseo' ), true );
+	switch ( seo_hub_seo_plugin() ) {
+		case 'slimseo':
+			return false;
+		case 'aioseo':
+			return seo_hub_aioseo_ready();
+		default:
+			return true;
+	}
+}
+
+/*
+ * All in One SEO keeps titles and descriptions in its own table
+ * ({prefix}aioseo_posts), read through its Post model; the _aioseo_* post
+ * meta is only a mirror. Writes change just the fields sent, the way its own
+ * posts-list quick edit does: its savePost() resets every field left out on
+ * some versions (robots, social, keyphrases), so it is not used here.
+ */
+function seo_hub_aioseo_ready() {
+	return function_exists( 'aioseo' )
+		&& class_exists( 'AIOSEO\Plugin\Common\Models\Post' )
+		&& method_exists( 'AIOSEO\Plugin\Common\Models\Post', 'getPost' );
+}
+
+function seo_hub_aioseo_read( $post_id ) {
+	$row = \AIOSEO\Plugin\Common\Models\Post::getPost( $post_id );
+	return array(
+		'title'       => (string) $row->title,
+		'description' => (string) $row->description,
+	);
+}
+
+/**
+ * @param int   $post_id
+ * @param array $values  Cleaned values by field ("title", "description"); '' clears.
+ * @return true|WP_Error
+ */
+function seo_hub_aioseo_write( $post_id, $values ) {
+	try {
+		$row = \AIOSEO\Plugin\Common\Models\Post::getPost( $post_id );
+		foreach ( $values as $field => $value ) {
+			// Empty means "use All in One SEO's default for this post type".
+			$row->$field = '' === $value ? null : $value;
+		}
+		$row->save();
+		// Check by reading back, as older versions report no save errors. Only
+		// set-or-cleared is compared: All in One SEO may tidy the text itself.
+		$saved = \AIOSEO\Plugin\Common\Models\Post::getPost( $post_id );
+		foreach ( $values as $field => $value ) {
+			if ( ( '' === $value ) !== ( '' === (string) $saved->$field ) ) {
+				return new WP_Error( 'seo_hub_aioseo_failed', 'All in One SEO did not save the ' . $field . '.', array( 'status' => 500 ) );
+			}
+		}
+		foreach ( $values as $field => $value ) {
+			if ( '' === $value ) {
+				delete_post_meta( $post_id, '_aioseo_' . $field );
+			} else {
+				update_post_meta( $post_id, '_aioseo_' . $field, wp_slash( $value ) );
+			}
+		}
+		$meta = isset( aioseo()->meta->metaData ) ? aioseo()->meta->metaData : null;
+		if ( $meta && method_exists( $meta, 'bustPostCache' ) ) {
+			$meta->bustPostCache( $post_id );
+		}
+		do_action( 'aioseo_insert_post', $post_id ); // As All in One SEO does after its own saves.
+	} catch ( \Throwable $e ) {
+		return new WP_Error( 'seo_hub_aioseo_failed', 'All in One SEO could not save: ' . $e->getMessage(), array( 'status' => 500 ) );
+	}
+	return true;
 }
 
 /** Tell page-cache plugins that this post's HTML has changed. */
@@ -106,12 +173,24 @@ function seo_hub_meta_keys() {
 }
 
 function seo_hub_read_meta( $post_id ) {
-	$keys = seo_hub_meta_keys();
+	if ( 'aioseo' === seo_hub_seo_plugin() ) {
+		// Without its model (an odd version), its post meta mirror is the best guess.
+		$values = seo_hub_aioseo_ready() ? seo_hub_aioseo_read( $post_id ) : array(
+			'title'       => (string) get_post_meta( $post_id, '_aioseo_title', true ),
+			'description' => (string) get_post_meta( $post_id, '_aioseo_description', true ),
+		);
+	} else {
+		$keys   = seo_hub_meta_keys();
+		$values = array(
+			'title'       => (string) get_post_meta( $post_id, $keys['title'], true ),
+			'description' => (string) get_post_meta( $post_id, $keys['description'], true ),
+		);
+	}
 	return array(
 		'id'          => (int) $post_id,
 		'seo_plugin'  => seo_hub_seo_plugin(),
-		'title'       => (string) get_post_meta( $post_id, $keys['title'], true ),
-		'description' => (string) get_post_meta( $post_id, $keys['description'], true ),
+		'title'       => $values['title'],
+		'description' => $values['description'],
 	);
 }
 
@@ -174,16 +253,28 @@ add_action(
 								array( 'status' => 409 )
 							);
 						}
-						$keys = seo_hub_meta_keys();
+						$values = array();
 						foreach ( array( 'title', 'description' ) as $field ) {
-							if ( null === $request->get_param( $field ) ) {
-								continue;
+							if ( null !== $request->get_param( $field ) ) {
+								$values[ $field ] = seo_hub_clean_text( $request->get_param( $field ) );
 							}
-							$value = seo_hub_clean_text( $request->get_param( $field ) );
-							if ( '' === $value ) {
-								delete_post_meta( $post_id, $keys[ $field ] );
-							} else {
-								update_post_meta( $post_id, $keys[ $field ], wp_slash( $value ) );
+						}
+						if ( ! $values ) {
+							return seo_hub_read_meta( $post_id ); // Nothing to change.
+						}
+						if ( 'aioseo' === seo_hub_seo_plugin() ) {
+							$saved = seo_hub_aioseo_write( $post_id, $values );
+							if ( is_wp_error( $saved ) ) {
+								return $saved;
+							}
+						} else {
+							$keys = seo_hub_meta_keys();
+							foreach ( $values as $field => $value ) {
+								if ( '' === $value ) {
+									delete_post_meta( $post_id, $keys[ $field ] );
+								} else {
+									update_post_meta( $post_id, $keys[ $field ], wp_slash( $value ) );
+								}
 							}
 						}
 						seo_hub_purge( $post_id );

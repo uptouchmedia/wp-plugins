@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Supports All in One SEO: titles and descriptions are saved in its own table the way its posts-list quick edit saves them, leaving the post's other SEO settings (robots, social, keyphrases) as they are.
+- A request that changes neither field no longer saves anything.
+
 ## 0.3.0
 
 - Updates itself from GitHub Releases: new versions appear on the WordPress Plugins screen like any other update. Sites on 0.2.0 or older need this version uploaded once by hand.
