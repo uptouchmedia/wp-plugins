@@ -3,7 +3,7 @@
  * Plugin Name:       SEO Hub Connector
  * Plugin URI:        https://github.com/uptouchmedia/wp-plugins/tree/main/plugins/seo-hub-connector
  * Description:       Lets your SEO Hub dashboard read and update SEO titles, meta descriptions and image alt text. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
- * Version:           0.5.0
+ * Version:           0.6.0
  * Requires at least: 5.8
  * Requires PHP:      7.2
  * Author:            Uptouch Media
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SEO_HUB_CONNECTOR_VERSION', '0.5.0' );
+define( 'SEO_HUB_CONNECTOR_VERSION', '0.6.0' );
 define( 'SEO_HUB_CONNECTOR_FILE', __FILE__ );
 
 require_once __DIR__ . '/includes/class-uptouch-plugin-updater.php';
@@ -225,6 +225,193 @@ function seo_hub_image_alt_available() {
  *
  * @return array|WP_Error
  */
+/**
+ * Where an image from the Media Library is still used, looking beyond what a
+ * visitor sees: content and excerpts of every post, page and custom item in
+ * any status including the trash (not revisions), post settings (featured
+ * images, page-builder data such as Elementor's, galleries, custom fields),
+ * site settings (logo, icon, theme and plugin settings, widgets), term images,
+ * user settings and comments. It matches every file name the image has had
+ * (scaled, edited), its ID in classes, block settings, shortcodes, lists and
+ * serialized settings. It errs towards "used": a loose match only keeps an
+ * image from being offered for deletion.
+ *
+ * Returns up to 10 places, each array( 'kind' => ..., 'label' => ... ).
+ */
+function seo_hub_media_usage( $id ) {
+	global $wpdb;
+	$id    = (int) $id;
+	$found = array();
+
+	// Every file name this image has had: the current one, the original before
+	// WordPress scaled it, and earlier versions kept when it was edited. Each
+	// becomes a stem ("2026/04/photo") that also matches the resized copies.
+	$file = (string) get_post_meta( $id, '_wp_attached_file', true );
+	if ( '' === $file ) {
+		// Without a file name, uses by address cannot be found: never offer it for deletion.
+		return array( array( 'kind' => 'unknown', 'label' => 'no file recorded for this image, so its uses cannot be checked' ) );
+	}
+	$base = wp_upload_dir()['basedir'];
+	if ( 0 === strpos( $file, $base ) ) {
+		$file = ltrim( substr( $file, strlen( $base ) ), '/' );
+	}
+	$dir   = dirname( $file );
+	$dir   = '.' === $dir ? '' : $dir . '/';
+	$names = array( basename( $file ) );
+	$meta  = wp_get_attachment_metadata( $id );
+	if ( is_array( $meta ) && ! empty( $meta['original_image'] ) ) {
+		$names[] = $meta['original_image'];
+	}
+	$backups = get_post_meta( $id, '_wp_attachment_backup_sizes', true );
+	if ( is_array( $backups ) ) {
+		foreach ( $backups as $b ) {
+			if ( ! empty( $b['file'] ) ) {
+				$names[] = $b['file'];
+			}
+		}
+	}
+	$stems = array();
+	foreach ( $names as $n ) {
+		$n = preg_replace( '/\.[a-z0-9]+$/i', '', basename( $n ) );
+		$n = preg_replace( '/(-e\d{13})?(-scaled)?(-\d+x\d+)?$/', '', $n );
+		if ( strlen( $n ) >= 3 ) {
+			$stems[ $dir . $n ] = true;
+		}
+	}
+
+	// Addresses (every file name, also JSON-escaped) are distinctive: matched in any text.
+	$addr = array();
+	foreach ( array_keys( $stems ) as $stem ) {
+		$addr[] = '%' . $wpdb->esc_like( $stem ) . '%';
+		$addr[] = '%' . $wpdb->esc_like( str_replace( '/', '\/', $stem ) ) . '%';
+	}
+	$addr = array_values( array_unique( $addr ) );
+	// The bare ID is not: plugins store small numbers everywhere. In content it is
+	// matched only in image markup and shortcodes ...
+	$content_ids = array();
+	foreach ( array( 'wp-image-' . $id . '"', 'wp-image-' . $id . ' ', '"id":' . $id . ',', '"id":' . $id . '}', 'ids="' . $id . '"', 'ids="' . $id . ',', ',' . $id . '"', ', ' . $id . '"', ',' . $id . ',', ', ' . $id . ',', ' id="' . $id . '"', 'include="' . $id ) as $p ) {
+		$content_ids[] = '%' . $wpdb->esc_like( $p ) . '%';
+	}
+	// ... and in settings only under image-like names, as the whole value, a list or a serialized value.
+	$id_values = array( (string) $id, $id . ',%', '%,' . $id, '%,' . $id . ',%', '%' . $wpdb->esc_like( ';i:' . $id . ';' ) . '%', '%' . $wpdb->esc_like( 's:' . strlen( (string) $id ) . ':"' . $id . '";' ) . '%' );
+	$imageish  = array( 'image', 'img', 'logo', 'icon', 'photo', 'picture', 'avatar', 'background', 'banner', 'thumbnail', 'gallery', 'media', 'attachment', 'cover', 'slide', 'hero' );
+	// Inside any serialized setting: the ID as the value of a key ending in an image word or
+	// "id", such as array( 'image_id' => 12 ) or array( 'custom_logo' => 12 ).
+	$pairs = array();
+	foreach ( array( 'image', 'img', 'logo', 'icon', 'photo', 'thumbnail', 'avatar', 'background', 'banner', 'gallery', 'attachment', 'media', 'id' ) as $w ) {
+		$pairs[] = '%' . $wpdb->esc_like( $w . '";i:' . $id . ';' ) . '%';
+		$pairs[] = '%' . $wpdb->esc_like( $w . '";s:' . strlen( (string) $id ) . ':"' . $id . '";' ) . '%';
+	}
+	$any       = function ( $column, $patterns ) {
+		return array( '(' . implode( ' OR ', array_fill( 0, count( $patterns ), "$column LIKE %s" ) ) . ')', $patterns );
+	};
+	$named     = function ( $key_col, $val_col, $also = '' ) use ( $any, $imageish, $id_values, $wpdb ) {
+		list( $k, $ka ) = $any( $key_col, array_map( function ( $w ) use ( $wpdb ) {
+			return '%' . $wpdb->esc_like( $w ) . '%';
+		}, $imageish ) );
+		list( $v, $va ) = $any( $val_col, $id_values );
+		return array( "(($k$also) AND $v)", array_merge( $ka, $va ) );
+	};
+	$add = function ( $kind, $label ) use ( &$found ) {
+		$found[] = array( 'kind' => $kind, 'label' => $label );
+	};
+	// A field saved by Advanced Custom Fields: "_name" holds its field key.
+	$acf = function ( $value ) {
+		return is_string( $value ) && 0 === strpos( $value, 'field_' );
+	};
+
+	// 1. Content and excerpts of anything except revisions and other attachments; the trash
+	//    counts too, since restoring a post would bring back a broken image.
+	$pats            = array_merge( $addr, $content_ids );
+	list( $c1, $a1 ) = $any( 'post_content', $pats );
+	list( $c2, $a2 ) = $any( 'post_excerpt', $pats );
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT ID, post_title, post_type, post_status FROM {$wpdb->posts}
+			 WHERE post_type NOT IN ('revision', 'attachment') AND post_status <> 'auto-draft' AND ($c1 OR $c2) LIMIT 10",
+			array_merge( $a1, $a2 )
+		)
+	);
+	foreach ( $rows as $r ) {
+		$add( 'content', sprintf( '%s "%s" (%s)', $r->post_type, $r->post_title, $r->post_status ) );
+	}
+
+	// 2. Settings of posts and pages: featured image, galleries, page-builder data, image fields.
+	list( $ca, $aa ) = $any( 'pm.meta_value', array_merge( $addr, $pairs ) );
+	list( $cn, $an ) = $named( 'pm.meta_key', 'pm.meta_value' );
+	$from            = "FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+		WHERE pm.post_id <> %d AND p.post_type <> 'revision' AND p.post_status <> 'auto-draft'";
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare( "SELECT p.ID, p.post_title, p.post_type, p.post_status, pm.meta_key $from AND ($ca OR $cn) LIMIT 10", array_merge( array( $id ), $aa, $an ) )
+	);
+	// A bare "12" under any other name counts only if it is an Advanced Custom Fields field.
+	// Searched separately, so unrelated numbers cannot crowd out the certain matches above.
+	foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_title, p.post_type, p.post_status, pm.meta_key $from AND pm.meta_value = %s LIMIT 500", $id, (string) $id ) ) as $r ) {
+		if ( count( $rows ) < 10 && $acf( get_post_meta( (int) $r->ID, '_' . $r->meta_key, true ) ) ) {
+			$rows[] = $r;
+		}
+	}
+	foreach ( $rows as $r ) {
+		$what = '_thumbnail_id' === $r->meta_key ? 'featured image' : 'setting ' . $r->meta_key;
+		$add( 'post_setting', sprintf( '%s "%s" (%s, %s)', $r->post_type, $r->post_title, $r->post_status, $what ) );
+	}
+
+	// 3. Site settings: logo, icon, theme settings, widgets, image settings of plugins.
+	list( $ca, $aa ) = $any( 'option_value', array_merge( $addr, $pairs ) );
+	list( $k, $ka )  = $any( 'option_name', array_map( function ( $w ) use ( $wpdb ) {
+		return '%' . $wpdb->esc_like( $w ) . '%';
+	}, $imageish ) );
+	list( $v, $va )  = $any( 'option_value', $id_values );
+	$not_temp        = array( $wpdb->esc_like( '_transient' ) . '%', $wpdb->esc_like( '_site_transient' ) . '%' );
+	$names           = $wpdb->get_col(
+		$wpdb->prepare(
+			"SELECT option_name FROM {$wpdb->options}
+			 WHERE option_name NOT LIKE %s AND option_name NOT LIKE %s
+			   AND ($ca OR (($k OR option_name LIKE %s OR option_name LIKE %s) AND $v)
+			        OR (option_name IN ('site_icon', 'site_logo') AND option_value = %s)) LIMIT 10",
+			array_merge( $not_temp, $aa, $ka, array( $wpdb->esc_like( 'theme_mods_' ) . '%', $wpdb->esc_like( 'widget_' ) . '%' ), $va, array( (string) $id ) )
+		)
+	);
+	// Fields on an ACF options page are saved as "options_x" with "_options_x" naming the field.
+	foreach ( $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND option_value = %s LIMIT 200", $wpdb->esc_like( 'options_' ) . '%', (string) $id ) ) as $name ) {
+		if ( count( $names ) < 10 && ! in_array( $name, $names, true ) && $acf( get_option( '_' . $name ) ) ) {
+			$names[] = $name;
+		}
+	}
+	foreach ( $names as $name ) {
+		$add( 'site_setting', 'site setting ' . $name );
+	}
+
+	// 4. Images of categories and other terms.
+	list( $ca, $aa ) = $any( 'tm.meta_value', array_merge( $addr, $pairs ) );
+	list( $cn, $an ) = $named( 'tm.meta_key', 'tm.meta_value' );
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare( "SELECT t.name, tm.meta_key FROM {$wpdb->termmeta} tm JOIN {$wpdb->terms} t ON t.term_id = tm.term_id WHERE $ca OR $cn LIMIT 10", array_merge( $aa, $an ) )
+	);
+	foreach ( $rows as $r ) {
+		$add( 'term', sprintf( 'term "%s" (%s)', $r->name, $r->meta_key ) );
+	}
+
+	// 5. User settings (profile pictures from avatar plugins, for example).
+	list( $ca, $aa ) = $any( 'meta_value', array_merge( $addr, $pairs ) );
+	list( $cn, $an ) = $named( 'meta_key', 'meta_value' );
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare( "SELECT user_id, meta_key FROM {$wpdb->usermeta} WHERE meta_key <> 'session_tokens' AND ($ca OR $cn) LIMIT 10", array_merge( $aa, $an ) )
+	);
+	foreach ( $rows as $r ) {
+		$add( 'user_setting', sprintf( 'user #%d (%s)', $r->user_id, $r->meta_key ) );
+	}
+
+	// 6. Comments.
+	list( $c, $a ) = $any( 'comment_content', array_merge( $addr, $content_ids ) );
+	$n             = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE $c", $a ) );
+	if ( $n ) {
+		$add( 'comment', sprintf( '%d comment%s', $n, 1 === $n ? '' : 's' ) );
+	}
+
+	return array_slice( $found, 0, 10 );
+}
+
 function seo_hub_set_image_alt( $post_id, $alt, $attachment_id, $image_key, $overwrite ) {
 	$post = get_post( $post_id );
 	// Saving re-filters the whole content for users who may not post
@@ -299,7 +486,7 @@ add_action(
 						'version'    => SEO_HUB_CONNECTOR_VERSION,
 						'supported'  => seo_hub_supported(),
 						'seo_plugin' => seo_hub_seo_plugin(),
-						'features'   => seo_hub_image_alt_available() ? array( 'image_alt' ) : array(),
+						'features'   => array_merge( seo_hub_image_alt_available() ? array( 'image_alt' ) : array(), array( 'media_usage' ) ),
 					);
 				},
 			)
@@ -371,6 +558,39 @@ add_action(
 						return seo_hub_read_meta( $post_id );
 					},
 				),
+			)
+		);
+
+		register_rest_route(
+			'seo-hub/v1',
+			'/media-usage',
+			array(
+				'methods'             => 'POST',
+				// Reading every post (including other people's drafts) needs editor rights.
+				'permission_callback' => function () {
+					return current_user_can( 'upload_files' ) && current_user_can( 'edit_others_posts' );
+				},
+				'args'                => array(
+					'ids' => array(
+						'type'     => 'array',
+						'required' => true,
+						'items'    => array( 'type' => 'integer', 'minimum' => 1 ),
+						'maxItems' => 20,
+					),
+				),
+				'callback'            => function ( WP_REST_Request $request ) {
+					$out = array();
+					foreach ( array_unique( array_map( 'intval', $request->get_param( 'ids' ) ) ) as $id ) {
+						$post = get_post( $id );
+						if ( ! $post || 'attachment' !== $post->post_type ) {
+							$out[ $id ] = array( 'exists' => false, 'used' => false, 'where' => array() );
+							continue;
+						}
+						$where      = seo_hub_media_usage( $id );
+						$out[ $id ] = array( 'exists' => true, 'used' => (bool) $where, 'where' => $where );
+					}
+					return array( 'results' => $out );
+				},
 			)
 		);
 

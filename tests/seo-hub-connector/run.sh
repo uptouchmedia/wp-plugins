@@ -175,6 +175,32 @@ check "the other month's cake-photo.jpg was not touched" "$(alts | cut -d'|' -f6
 REVS="$(curl -s -u "$ADMIN" "$BASE/wp-json/wp/v2/posts/$IMGPOST/revisions?_fields=id" | jq length)"
 [ "${REVS:-0}" -ge 1 ] && pass "a revision was saved ($REVS)" || fail "a revision was saved (got '$REVS')"
 
+echo "Media usage"
+M() { jq -r ".media.$1" "$WORK/setup.json"; }
+IDS="[$ATT,$(M unused),$(M numbered),$(M acf),$(M featured),$(M in_draft),$(M builder),$(M icon),$(M gallery),$(M edited),$(M serial),$(M excerpt),$(M no_file),$PAGE,999999]"
+usage() { jq -r ".results[\"$1\"].$2" "$WORK/body"; }
+check "reports the media_usage feature" "$(code -u "$ADMIN" "$API/status" > /dev/null; jq -r '.features | index("media_usage") != null' "$WORK/body")" true
+check "subscriber cannot check usage" "$(code -u "$SUB" -X POST -H 'Content-Type: application/json' -d "{\"ids\":$IDS}" "$API/media-usage")" 403
+check "check usage" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"ids\":$IDS}" "$API/media-usage")" 200
+check "image in post content is used" "$(usage "$ATT" used)" true
+check "image used nowhere is unused" "$(usage "$(M unused)" used)" false
+[ "$(usage "$(M unused)" used)" = false ] || echo "    found in: $(jq -c ".results[\"$(M unused)\"].where" "$WORK/body")"
+check "a bare number in an unrelated setting is not a use" "$(usage "$(M numbered)" used)" false
+check "image ID in an ACF image field is used" "$(usage "$(M acf)" used)" true
+check "featured image is used" "$(usage "$(M featured)" used)" true
+check "featured image says where" "$(usage "$(M featured)" 'where[0].label' | grep -c 'featured image')" 1
+check "image only in a draft is used" "$(usage "$(M in_draft)" used)" true
+check "image only in page-builder data is used" "$(usage "$(M builder)" used)" true
+check "site icon is used" "$(usage "$(M icon)" used)" true
+check "image only in a gallery shortcode is used" "$(usage "$(M gallery)" used)" true
+check "edited image used under its old file name is used" "$(usage "$(M edited)" used)" true
+check "image ID inside a serialized setting is used" "$(usage "$(M serial)" used)" true
+check "image only in an excerpt is used" "$(usage "$(M excerpt)" used)" true
+check "image with no file is never reported unused" "$(usage "$(M no_file)" used)" true
+check "a page is not an attachment" "$(usage "$PAGE" exists)" false
+check "a missing ID does not exist" "$(usage 999999 exists)" false
+check "at most 20 IDs" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"ids\":$(seq 1 21 | jq -s -c .)}" "$API/media-usage")" 400
+
 echo "Updates"
 check "update check runs" "$(code -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/update-check")" 200
 check "offers the newest usable release, found on page 2" "$(jq -r .offered "$WORK/body")" 90.4.0

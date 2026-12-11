@@ -46,6 +46,41 @@ $img_post = wp_insert_post(
 	)
 );
 
+// Images for the media-usage endpoint: one used nowhere, and one each used only
+// as a featured image, only in a draft, only inside page-builder data, and only as the site icon.
+$mk = function ( $file ) {
+	return wp_insert_attachment( array( 'post_mime_type' => 'image/jpeg', 'post_title' => $file, 'post_status' => 'inherit' ), '2026/03/' . $file );
+};
+$unused   = $mk( 'lonely-photo.jpg' );
+$featured = $mk( 'feature-photo.jpg' );
+$in_draft = $mk( 'draft-photo-scaled.jpg' );
+$builder  = $mk( 'builder-photo.jpg' );
+$icon     = $mk( 'icon-photo.png' );
+set_post_thumbnail( $page_id, $featured );
+wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft with image', 'post_content' => '<p><img src="' . $uploads_url . '/2026/03/draft-photo-768x512.jpg" alt=""/></p>' ) );
+update_post_meta( $page_id, '_elementor_data', wp_slash( wp_json_encode( array( array( 'settings' => array( 'image' => array( 'url' => $uploads_url . '/2026/03/builder-photo.jpg' ) ) ) ) ) ) );
+update_option( 'site_icon', $icon );
+// Uses found only by ID or by an old file name.
+$gallery  = $mk( 'gallery-photo.jpg' );
+$edited   = $mk( 'edited-photo-e1712345678901.jpg' );
+$serial   = $mk( 'menu-photo.jpg' );
+$excerpt  = $mk( 'excerpt-photo.jpg' );
+$no_file  = wp_insert_attachment( array( 'post_mime_type' => 'image/jpeg', 'post_title' => 'no file', 'post_status' => 'inherit' ) );
+wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Classic gallery', 'post_content' => '[gallery ids="' . ( $gallery + 5000 ) . ', ' . $gallery . '"]' ) );
+wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Before the edit', 'post_content' => '<p><img src="' . $uploads_url . '/2026/03/edited-photo-300x200.jpg" alt=""/></p>' ) );
+update_post_meta( $page_id, 'mega_menu_item', array( 'image_id' => $serial ) );
+wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Excerpt', 'post_content' => 'Text', 'post_excerpt' => '<img src="' . $uploads_url . '/2026/03/excerpt-photo.jpg"/>' ) );
+// A number that happens to equal an image's ID, in settings that have nothing to do with images.
+$numbered = $mk( 'numbered-photo.jpg' );
+update_post_meta( $page_id, 'seo_score', (string) $numbered );
+update_option( 'some_plugin_limit', (string) $numbered );
+update_option( 'some_plugin_settings', array( 'items' => $numbered, 'list' => array( $numbered => 'x' ) ) );
+// An Advanced Custom Fields image field: "hero" holds the ID, "_hero" names the field.
+$acf = $mk( 'acf-photo.jpg' );
+update_post_meta( $page_id, 'hero', (string) $acf );
+update_post_meta( $page_id, '_hero', 'field_6512abc' );
+$media = compact( 'unused', 'featured', 'in_draft', 'builder', 'icon', 'gallery', 'edited', 'serial', 'excerpt', 'no_file', 'numbered', 'acf' );
+
 list( $admin_pw ) = WP_Application_Passwords::create_new_application_password( $admin->ID, array( 'name' => 'ci' ) );
 list( $sub_pw )   = WP_Application_Passwords::create_new_application_password( $sub_id, array( 'name' => 'ci' ) );
 
@@ -53,6 +88,6 @@ $uploads = wp_upload_dir();
 wp_mkdir_p( $uploads['basedir'] );
 file_put_contents(
 	$uploads['basedir'] . '/seo-hub-test.json',
-	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post ) )
+	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post, 'media' => $media ) )
 );
 echo 'setup done';

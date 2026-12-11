@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- New: reports where Media Library images are still used (up to 20 per request), so SEO Hub can offer only truly unused images for deletion. Looks at the content and excerpts of every post, page and custom item in any status, the trash included (not revisions); post settings (featured images, page-builder data such as Elementor's, galleries, custom fields); site settings (logo, icon, theme and plugin settings, widgets); term images; user settings; and comments. Matches every file name the image has had (scaled, edited) and its ID in classes, block settings, shortcodes such as `[gallery ids="…"]`, lists and serialized settings. An image with no file recorded is always reported as used. Matches err towards "used". Needs a user who can edit others' posts and upload files; the status endpoint lists `media_usage` under `features`.
+
 ## 0.5.0
 
 - New: sets the alt text of an image inside a post's content, matched by attachment ID, or by its path under the uploads folder at any size for images without one. Only fills in missing alt text unless asked to overwrite (never with empty text), skips cover blocks and images that already have that text, and saves a revision. For users who may not post unfiltered HTML, it refuses pages whose other HTML WordPress would strip on saving. Needs WordPress 6.2 or newer; the status endpoint lists `image_alt` under `features` when it is available.
