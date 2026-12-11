@@ -3,7 +3,7 @@
  * Plugin Name:       SEO Hub Connector
  * Plugin URI:        https://github.com/uptouchmedia/wp-plugins/tree/main/plugins/seo-hub-connector
  * Description:       Lets your SEO Hub dashboard read and update SEO titles, meta descriptions and image alt text. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
- * Version:           0.5.0
+ * Version:           0.6.0
  * Requires at least: 5.8
  * Requires PHP:      7.2
  * Author:            Uptouch Media
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SEO_HUB_CONNECTOR_VERSION', '0.5.0' );
+define( 'SEO_HUB_CONNECTOR_VERSION', '0.6.0' );
 define( 'SEO_HUB_CONNECTOR_FILE', __FILE__ );
 
 require_once __DIR__ . '/includes/class-uptouch-plugin-updater.php';
@@ -225,6 +225,156 @@ function seo_hub_image_alt_available() {
  *
  * @return array|WP_Error
  */
+/**
+ * Where an image from the Media Library is still used, looking beyond what a
+ * visitor sees: content and excerpts of every post, page and custom item in
+ * any status including the trash (not revisions), post settings (featured
+ * images, page-builder data such as Elementor's, galleries, custom fields),
+ * site settings (logo, icon, theme and plugin settings, widgets), term images,
+ * user settings and comments. It matches every file name the image has had
+ * (scaled, edited), its ID in classes, block settings, shortcodes, lists and
+ * serialized settings. It errs towards "used": a loose match only keeps an
+ * image from being offered for deletion.
+ *
+ * Returns up to 10 places, each array( 'kind' => ..., 'label' => ... ).
+ */
+function seo_hub_media_usage( $id ) {
+	global $wpdb;
+	$id    = (int) $id;
+	$found = array();
+
+	// Every file name this image has had: the current one, the original before
+	// WordPress scaled it, and earlier versions kept when it was edited. Each
+	// becomes a stem ("2026/04/photo") that also matches the resized copies.
+	$file = (string) get_post_meta( $id, '_wp_attached_file', true );
+	if ( '' === $file ) {
+		// Without a file name, uses by address cannot be found: never offer it for deletion.
+		return array( array( 'kind' => 'unknown', 'label' => 'no file recorded for this image, so its uses cannot be checked' ) );
+	}
+	$base = wp_upload_dir()['basedir'];
+	if ( 0 === strpos( $file, $base ) ) {
+		$file = ltrim( substr( $file, strlen( $base ) ), '/' );
+	}
+	$dir   = dirname( $file );
+	$dir   = '.' === $dir ? '' : $dir . '/';
+	$names = array( basename( $file ) );
+	$meta  = wp_get_attachment_metadata( $id );
+	if ( is_array( $meta ) && ! empty( $meta['original_image'] ) ) {
+		$names[] = $meta['original_image'];
+	}
+	$backups = get_post_meta( $id, '_wp_attachment_backup_sizes', true );
+	if ( is_array( $backups ) ) {
+		foreach ( $backups as $b ) {
+			if ( ! empty( $b['file'] ) ) {
+				$names[] = $b['file'];
+			}
+		}
+	}
+	$stems = array();
+	foreach ( $names as $n ) {
+		$n = preg_replace( '/\.[a-z0-9]+$/i', '', basename( $n ) );
+		$n = preg_replace( '/(-e\d{13})?(-scaled)?(-\d+x\d+)?$/', '', $n );
+		if ( strlen( $n ) >= 3 ) {
+			$stems[ $dir . $n ] = true;
+		}
+	}
+
+	$likes = array();
+	foreach ( array_keys( $stems ) as $stem ) {
+		$likes[] = '%' . $wpdb->esc_like( $stem ) . '%';
+		// Page builders keep addresses inside JSON, where "/" is written "\/".
+		$likes[] = '%' . $wpdb->esc_like( str_replace( '/', '\/', $stem ) ) . '%';
+	}
+	// The ID in classes, block settings, shortcodes ([gallery ids="12,34"], [video id="12"]),
+	// comma lists and serialized settings (integer or string).
+	foreach ( array( 'wp-image-' . $id, '"id":' . $id, '="' . $id . '"', "='" . $id . "'", '="' . $id . ',', ',' . $id . ',', ', ' . $id . ',', ',' . $id . '"', ', ' . $id . '"', ';i:' . $id . ';', 's:' . strlen( (string) $id ) . ':"' . $id . '";' ) as $p ) {
+		$likes[] = '%' . $wpdb->esc_like( $p ) . '%';
+	}
+	$likes = array_values( array_unique( $likes ) );
+	// Matches the column exactly equal to the ID, or containing any pattern.
+	$cond = function ( $column ) use ( $likes, $id ) {
+		return array(
+			"($column = %s OR " . implode( ' OR ', array_fill( 0, count( $likes ), "$column LIKE %s" ) ) . ')',
+			array_merge( array( (string) $id ), $likes ),
+		);
+	};
+	$add = function ( $kind, $label ) use ( &$found ) {
+		$found[] = array( 'kind' => $kind, 'label' => $label );
+	};
+
+	// 1. Content and excerpts of anything except revisions and other attachments; the trash
+	//    counts too, since restoring a post would bring back a broken image.
+	list( $c1, $a1 ) = $cond( 'post_content' );
+	list( $c2, $a2 ) = $cond( 'post_excerpt' );
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT ID, post_title, post_type, post_status FROM {$wpdb->posts}
+			 WHERE post_type NOT IN ('revision', 'attachment') AND post_status <> 'auto-draft' AND ($c1 OR $c2) LIMIT 10",
+			array_merge( $a1, $a2 )
+		)
+	);
+	foreach ( $rows as $r ) {
+		$add( 'content', sprintf( '%s "%s" (%s)', $r->post_type, $r->post_title, $r->post_status ) );
+	}
+
+	// 2. Settings of posts and pages: featured image, page-builder data, galleries, custom fields.
+	list( $c, $a ) = $cond( 'pm.meta_value' );
+	$rows          = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT p.post_title, p.post_type, p.post_status, pm.meta_key FROM {$wpdb->postmeta} pm
+			 JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+			 WHERE pm.post_id <> %d AND p.post_type <> 'revision' AND p.post_status <> 'auto-draft'
+			   AND pm.meta_key NOT IN ('_edit_last', '_edit_lock', '_wp_page_template', '_wp_trash_meta_time', '_wp_old_slug', '_wp_old_date')
+			   AND $c LIMIT 10",
+			array_merge( array( $id ), $a )
+		)
+	);
+	foreach ( $rows as $r ) {
+		$what = '_thumbnail_id' === $r->meta_key ? 'featured image' : 'setting ' . $r->meta_key;
+		$add( 'post_setting', sprintf( '%s "%s" (%s, %s)', $r->post_type, $r->post_title, $r->post_status, $what ) );
+	}
+
+	// 3. Site settings: logo, icon, theme and plugin settings, widgets.
+	list( $c, $a ) = $cond( 'option_value' );
+	$rows          = $wpdb->get_col(
+		$wpdb->prepare(
+			"SELECT option_name FROM {$wpdb->options}
+			 WHERE option_name NOT LIKE %s AND option_name NOT LIKE %s AND $c LIMIT 10",
+			array_merge( array( $wpdb->esc_like( '_transient' ) . '%', $wpdb->esc_like( '_site_transient' ) . '%' ), $a )
+		)
+	);
+	foreach ( $rows as $name ) {
+		$add( 'site_setting', 'site setting ' . $name );
+	}
+
+	// 4. Images of categories and other terms.
+	list( $c, $a ) = $cond( 'tm.meta_value' );
+	$rows          = $wpdb->get_results(
+		$wpdb->prepare( "SELECT t.name, tm.meta_key FROM {$wpdb->termmeta} tm JOIN {$wpdb->terms} t ON t.term_id = tm.term_id WHERE $c LIMIT 10", $a )
+	);
+	foreach ( $rows as $r ) {
+		$add( 'term', sprintf( 'term "%s" (%s)', $r->name, $r->meta_key ) );
+	}
+
+	// 5. User settings (profile pictures from avatar plugins, for example).
+	list( $c, $a ) = $cond( 'meta_value' );
+	$rows          = $wpdb->get_results(
+		$wpdb->prepare( "SELECT user_id, meta_key FROM {$wpdb->usermeta} WHERE meta_key NOT IN ('session_tokens') AND $c LIMIT 10", $a )
+	);
+	foreach ( $rows as $r ) {
+		$add( 'user_setting', sprintf( 'user #%d (%s)', $r->user_id, $r->meta_key ) );
+	}
+
+	// 6. Comments.
+	list( $c, $a ) = $cond( 'comment_content' );
+	$n             = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE $c", $a ) );
+	if ( $n ) {
+		$add( 'comment', sprintf( '%d comment%s', $n, 1 === $n ? '' : 's' ) );
+	}
+
+	return array_slice( $found, 0, 10 );
+}
+
 function seo_hub_set_image_alt( $post_id, $alt, $attachment_id, $image_key, $overwrite ) {
 	$post = get_post( $post_id );
 	// Saving re-filters the whole content for users who may not post
@@ -299,7 +449,7 @@ add_action(
 						'version'    => SEO_HUB_CONNECTOR_VERSION,
 						'supported'  => seo_hub_supported(),
 						'seo_plugin' => seo_hub_seo_plugin(),
-						'features'   => seo_hub_image_alt_available() ? array( 'image_alt' ) : array(),
+						'features'   => array_merge( seo_hub_image_alt_available() ? array( 'image_alt' ) : array(), array( 'media_usage' ) ),
 					);
 				},
 			)
@@ -371,6 +521,39 @@ add_action(
 						return seo_hub_read_meta( $post_id );
 					},
 				),
+			)
+		);
+
+		register_rest_route(
+			'seo-hub/v1',
+			'/media-usage',
+			array(
+				'methods'             => 'POST',
+				// Reading every post (including other people's drafts) needs editor rights.
+				'permission_callback' => function () {
+					return current_user_can( 'upload_files' ) && current_user_can( 'edit_others_posts' );
+				},
+				'args'                => array(
+					'ids' => array(
+						'type'     => 'array',
+						'required' => true,
+						'items'    => array( 'type' => 'integer', 'minimum' => 1 ),
+						'maxItems' => 20,
+					),
+				),
+				'callback'            => function ( WP_REST_Request $request ) {
+					$out = array();
+					foreach ( array_unique( array_map( 'intval', $request->get_param( 'ids' ) ) ) as $id ) {
+						$post = get_post( $id );
+						if ( ! $post || 'attachment' !== $post->post_type ) {
+							$out[ $id ] = array( 'exists' => false, 'used' => false, 'where' => array() );
+							continue;
+						}
+						$where      = seo_hub_media_usage( $id );
+						$out[ $id ] = array( 'exists' => true, 'used' => (bool) $where, 'where' => $where );
+					}
+					return array( 'results' => $out );
+				},
 			)
 		);
 
