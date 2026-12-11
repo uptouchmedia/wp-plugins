@@ -177,13 +177,16 @@ REVS="$(curl -s -u "$ADMIN" "$BASE/wp-json/wp/v2/posts/$IMGPOST/revisions?_field
 
 echo "Media usage"
 M() { jq -r ".media.$1" "$WORK/setup.json"; }
-IDS="[$ATT,$(M unused),$(M featured),$(M in_draft),$(M builder),$(M icon),$(M gallery),$(M edited),$(M serial),$(M excerpt),$(M no_file),$PAGE,999999]"
+IDS="[$ATT,$(M unused),$(M numbered),$(M acf),$(M featured),$(M in_draft),$(M builder),$(M icon),$(M gallery),$(M edited),$(M serial),$(M excerpt),$(M no_file),$PAGE,999999]"
 usage() { jq -r ".results[\"$1\"].$2" "$WORK/body"; }
 check "reports the media_usage feature" "$(code -u "$ADMIN" "$API/status" > /dev/null; jq -r '.features | index("media_usage") != null' "$WORK/body")" true
 check "subscriber cannot check usage" "$(code -u "$SUB" -X POST -H 'Content-Type: application/json' -d "{\"ids\":$IDS}" "$API/media-usage")" 403
 check "check usage" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"ids\":$IDS}" "$API/media-usage")" 200
 check "image in post content is used" "$(usage "$ATT" used)" true
 check "image used nowhere is unused" "$(usage "$(M unused)" used)" false
+[ "$(usage "$(M unused)" used)" = false ] || echo "    found in: $(jq -c ".results[\"$(M unused)\"].where" "$WORK/body")"
+check "a bare number in an unrelated setting is not a use" "$(usage "$(M numbered)" used)" false
+check "image ID in an ACF image field is used" "$(usage "$(M acf)" used)" true
 check "featured image is used" "$(usage "$(M featured)" used)" true
 check "featured image says where" "$(usage "$(M featured)" 'where[0].label' | grep -c 'featured image')" 1
 check "image only in a draft is used" "$(usage "$(M in_draft)" used)" true

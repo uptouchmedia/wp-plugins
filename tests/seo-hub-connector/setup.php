@@ -70,7 +70,16 @@ wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_
 wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Before the edit', 'post_content' => '<p><img src="' . $uploads_url . '/2026/03/edited-photo-300x200.jpg" alt=""/></p>' ) );
 update_post_meta( $page_id, 'mega_menu_item', array( 'image_id' => $serial ) );
 wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Excerpt', 'post_content' => 'Text', 'post_excerpt' => '<img src="' . $uploads_url . '/2026/03/excerpt-photo.jpg"/>' ) );
-$media = compact( 'unused', 'featured', 'in_draft', 'builder', 'icon', 'gallery', 'edited', 'serial', 'excerpt', 'no_file' );
+// A number that happens to equal an image's ID, in settings that have nothing to do with images.
+$numbered = $mk( 'numbered-photo.jpg' );
+update_post_meta( $page_id, 'seo_score', (string) $numbered );
+update_option( 'some_plugin_limit', (string) $numbered );
+update_option( 'some_plugin_settings', array( 'items' => $numbered, 'list' => array( $numbered => 'x' ) ) );
+// An Advanced Custom Fields image field: "hero" holds the ID, "_hero" names the field.
+$acf = $mk( 'acf-photo.jpg' );
+update_post_meta( $page_id, 'hero', (string) $acf );
+update_post_meta( $page_id, '_hero', 'field_6512abc' );
+$media = compact( 'unused', 'featured', 'in_draft', 'builder', 'icon', 'gallery', 'edited', 'serial', 'excerpt', 'no_file', 'numbered', 'acf' );
 
 list( $admin_pw ) = WP_Application_Passwords::create_new_application_password( $admin->ID, array( 'name' => 'ci' ) );
 list( $sub_pw )   = WP_Application_Passwords::create_new_application_password( $sub_id, array( 'name' => 'ci' ) );

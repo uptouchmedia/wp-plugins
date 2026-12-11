@@ -279,33 +279,52 @@ function seo_hub_media_usage( $id ) {
 		}
 	}
 
-	$likes = array();
+	// Addresses (every file name, also JSON-escaped) are distinctive: matched in any text.
+	$addr = array();
 	foreach ( array_keys( $stems ) as $stem ) {
-		$likes[] = '%' . $wpdb->esc_like( $stem ) . '%';
-		// Page builders keep addresses inside JSON, where "/" is written "\/".
-		$likes[] = '%' . $wpdb->esc_like( str_replace( '/', '\/', $stem ) ) . '%';
+		$addr[] = '%' . $wpdb->esc_like( $stem ) . '%';
+		$addr[] = '%' . $wpdb->esc_like( str_replace( '/', '\/', $stem ) ) . '%';
 	}
-	// The ID in classes, block settings, shortcodes ([gallery ids="12,34"], [video id="12"]),
-	// comma lists and serialized settings (integer or string).
-	foreach ( array( 'wp-image-' . $id, '"id":' . $id, '="' . $id . '"', "='" . $id . "'", '="' . $id . ',', ',' . $id . ',', ', ' . $id . ',', ',' . $id . '"', ', ' . $id . '"', ';i:' . $id . ';', 's:' . strlen( (string) $id ) . ':"' . $id . '";' ) as $p ) {
-		$likes[] = '%' . $wpdb->esc_like( $p ) . '%';
+	$addr = array_values( array_unique( $addr ) );
+	// The bare ID is not: plugins store small numbers everywhere. In content it is
+	// matched only in image markup and shortcodes ...
+	$content_ids = array();
+	foreach ( array( 'wp-image-' . $id . '"', 'wp-image-' . $id . ' ', '"id":' . $id . ',', '"id":' . $id . '}', 'ids="' . $id . '"', 'ids="' . $id . ',', ',' . $id . '"', ', ' . $id . '"', ',' . $id . ',', ', ' . $id . ',', ' id="' . $id . '"', 'include="' . $id ) as $p ) {
+		$content_ids[] = '%' . $wpdb->esc_like( $p ) . '%';
 	}
-	$likes = array_values( array_unique( $likes ) );
-	// Matches the column exactly equal to the ID, or containing any pattern.
-	$cond = function ( $column ) use ( $likes, $id ) {
-		return array(
-			"($column = %s OR " . implode( ' OR ', array_fill( 0, count( $likes ), "$column LIKE %s" ) ) . ')',
-			array_merge( array( (string) $id ), $likes ),
-		);
+	// ... and in settings only under image-like names, as the whole value, a list or a serialized value.
+	$id_values = array( (string) $id, $id . ',%', '%,' . $id, '%,' . $id . ',%', '%' . $wpdb->esc_like( ';i:' . $id . ';' ) . '%', '%' . $wpdb->esc_like( 's:' . strlen( (string) $id ) . ':"' . $id . '";' ) . '%' );
+	$imageish  = array( 'image', 'img', 'logo', 'icon', 'photo', 'picture', 'avatar', 'background', 'banner', 'thumbnail', 'gallery', 'media', 'attachment', 'cover', 'slide', 'hero' );
+	// Inside any serialized setting: the ID as the value of a key ending in an image word or
+	// "id", such as array( 'image_id' => 12 ) or array( 'custom_logo' => 12 ).
+	$pairs = array();
+	foreach ( array( 'image', 'img', 'logo', 'icon', 'photo', 'thumbnail', 'avatar', 'background', 'banner', 'gallery', 'attachment', 'media', 'id' ) as $w ) {
+		$pairs[] = '%' . $wpdb->esc_like( $w . '";i:' . $id . ';' ) . '%';
+		$pairs[] = '%' . $wpdb->esc_like( $w . '";s:' . strlen( (string) $id ) . ':"' . $id . '";' ) . '%';
+	}
+	$any       = function ( $column, $patterns ) {
+		return array( '(' . implode( ' OR ', array_fill( 0, count( $patterns ), "$column LIKE %s" ) ) . ')', $patterns );
+	};
+	$named     = function ( $key_col, $val_col, $also = '' ) use ( $any, $imageish, $id_values, $wpdb ) {
+		list( $k, $ka ) = $any( $key_col, array_map( function ( $w ) use ( $wpdb ) {
+			return '%' . $wpdb->esc_like( $w ) . '%';
+		}, $imageish ) );
+		list( $v, $va ) = $any( $val_col, $id_values );
+		return array( "(($k$also) AND $v)", array_merge( $ka, $va ) );
 	};
 	$add = function ( $kind, $label ) use ( &$found ) {
 		$found[] = array( 'kind' => $kind, 'label' => $label );
 	};
+	// A field saved by Advanced Custom Fields: "_name" holds its field key.
+	$acf = function ( $value ) {
+		return is_string( $value ) && 0 === strpos( $value, 'field_' );
+	};
 
 	// 1. Content and excerpts of anything except revisions and other attachments; the trash
 	//    counts too, since restoring a post would bring back a broken image.
-	list( $c1, $a1 ) = $cond( 'post_content' );
-	list( $c2, $a2 ) = $cond( 'post_excerpt' );
+	$pats            = array_merge( $addr, $content_ids );
+	list( $c1, $a1 ) = $any( 'post_content', $pats );
+	list( $c2, $a2 ) = $any( 'post_excerpt', $pats );
 	$rows            = $wpdb->get_results(
 		$wpdb->prepare(
 			"SELECT ID, post_title, post_type, post_status FROM {$wpdb->posts}
@@ -317,56 +336,74 @@ function seo_hub_media_usage( $id ) {
 		$add( 'content', sprintf( '%s "%s" (%s)', $r->post_type, $r->post_title, $r->post_status ) );
 	}
 
-	// 2. Settings of posts and pages: featured image, page-builder data, galleries, custom fields.
-	list( $c, $a ) = $cond( 'pm.meta_value' );
-	$rows          = $wpdb->get_results(
-		$wpdb->prepare(
-			"SELECT p.post_title, p.post_type, p.post_status, pm.meta_key FROM {$wpdb->postmeta} pm
-			 JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-			 WHERE pm.post_id <> %d AND p.post_type <> 'revision' AND p.post_status <> 'auto-draft'
-			   AND pm.meta_key NOT IN ('_edit_last', '_edit_lock', '_wp_page_template', '_wp_trash_meta_time', '_wp_old_slug', '_wp_old_date')
-			   AND $c LIMIT 10",
-			array_merge( array( $id ), $a )
-		)
+	// 2. Settings of posts and pages: featured image, galleries, page-builder data, image fields.
+	list( $ca, $aa ) = $any( 'pm.meta_value', array_merge( $addr, $pairs ) );
+	list( $cn, $an ) = $named( 'pm.meta_key', 'pm.meta_value' );
+	$from            = "FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+		WHERE pm.post_id <> %d AND p.post_type <> 'revision' AND p.post_status <> 'auto-draft'";
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare( "SELECT p.ID, p.post_title, p.post_type, p.post_status, pm.meta_key $from AND ($ca OR $cn) LIMIT 10", array_merge( array( $id ), $aa, $an ) )
 	);
+	// A bare "12" under any other name counts only if it is an Advanced Custom Fields field.
+	// Searched separately, so unrelated numbers cannot crowd out the certain matches above.
+	foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_title, p.post_type, p.post_status, pm.meta_key $from AND pm.meta_value = %s LIMIT 500", $id, (string) $id ) ) as $r ) {
+		if ( count( $rows ) < 10 && $acf( get_post_meta( (int) $r->ID, '_' . $r->meta_key, true ) ) ) {
+			$rows[] = $r;
+		}
+	}
 	foreach ( $rows as $r ) {
 		$what = '_thumbnail_id' === $r->meta_key ? 'featured image' : 'setting ' . $r->meta_key;
 		$add( 'post_setting', sprintf( '%s "%s" (%s, %s)', $r->post_type, $r->post_title, $r->post_status, $what ) );
 	}
 
-	// 3. Site settings: logo, icon, theme and plugin settings, widgets.
-	list( $c, $a ) = $cond( 'option_value' );
-	$rows          = $wpdb->get_col(
+	// 3. Site settings: logo, icon, theme settings, widgets, image settings of plugins.
+	list( $ca, $aa ) = $any( 'option_value', array_merge( $addr, $pairs ) );
+	list( $k, $ka )  = $any( 'option_name', array_map( function ( $w ) use ( $wpdb ) {
+		return '%' . $wpdb->esc_like( $w ) . '%';
+	}, $imageish ) );
+	list( $v, $va )  = $any( 'option_value', $id_values );
+	$not_temp        = array( $wpdb->esc_like( '_transient' ) . '%', $wpdb->esc_like( '_site_transient' ) . '%' );
+	$names           = $wpdb->get_col(
 		$wpdb->prepare(
 			"SELECT option_name FROM {$wpdb->options}
-			 WHERE option_name NOT LIKE %s AND option_name NOT LIKE %s AND $c LIMIT 10",
-			array_merge( array( $wpdb->esc_like( '_transient' ) . '%', $wpdb->esc_like( '_site_transient' ) . '%' ), $a )
+			 WHERE option_name NOT LIKE %s AND option_name NOT LIKE %s
+			   AND ($ca OR (($k OR option_name LIKE %s OR option_name LIKE %s) AND $v)
+			        OR (option_name IN ('site_icon', 'site_logo') AND option_value = %s)) LIMIT 10",
+			array_merge( $not_temp, $aa, $ka, array( $wpdb->esc_like( 'theme_mods_' ) . '%', $wpdb->esc_like( 'widget_' ) . '%' ), $va, array( (string) $id ) )
 		)
 	);
-	foreach ( $rows as $name ) {
+	// Fields on an ACF options page are saved as "options_x" with "_options_x" naming the field.
+	foreach ( $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND option_value = %s LIMIT 200", $wpdb->esc_like( 'options_' ) . '%', (string) $id ) ) as $name ) {
+		if ( count( $names ) < 10 && ! in_array( $name, $names, true ) && $acf( get_option( '_' . $name ) ) ) {
+			$names[] = $name;
+		}
+	}
+	foreach ( $names as $name ) {
 		$add( 'site_setting', 'site setting ' . $name );
 	}
 
 	// 4. Images of categories and other terms.
-	list( $c, $a ) = $cond( 'tm.meta_value' );
-	$rows          = $wpdb->get_results(
-		$wpdb->prepare( "SELECT t.name, tm.meta_key FROM {$wpdb->termmeta} tm JOIN {$wpdb->terms} t ON t.term_id = tm.term_id WHERE $c LIMIT 10", $a )
+	list( $ca, $aa ) = $any( 'tm.meta_value', array_merge( $addr, $pairs ) );
+	list( $cn, $an ) = $named( 'tm.meta_key', 'tm.meta_value' );
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare( "SELECT t.name, tm.meta_key FROM {$wpdb->termmeta} tm JOIN {$wpdb->terms} t ON t.term_id = tm.term_id WHERE $ca OR $cn LIMIT 10", array_merge( $aa, $an ) )
 	);
 	foreach ( $rows as $r ) {
 		$add( 'term', sprintf( 'term "%s" (%s)', $r->name, $r->meta_key ) );
 	}
 
 	// 5. User settings (profile pictures from avatar plugins, for example).
-	list( $c, $a ) = $cond( 'meta_value' );
-	$rows          = $wpdb->get_results(
-		$wpdb->prepare( "SELECT user_id, meta_key FROM {$wpdb->usermeta} WHERE meta_key NOT IN ('session_tokens') AND $c LIMIT 10", $a )
+	list( $ca, $aa ) = $any( 'meta_value', array_merge( $addr, $pairs ) );
+	list( $cn, $an ) = $named( 'meta_key', 'meta_value' );
+	$rows            = $wpdb->get_results(
+		$wpdb->prepare( "SELECT user_id, meta_key FROM {$wpdb->usermeta} WHERE meta_key <> 'session_tokens' AND ($ca OR $cn) LIMIT 10", array_merge( $aa, $an ) )
 	);
 	foreach ( $rows as $r ) {
 		$add( 'user_setting', sprintf( 'user #%d (%s)', $r->user_id, $r->meta_key ) );
 	}
 
 	// 6. Comments.
-	list( $c, $a ) = $cond( 'comment_content' );
+	list( $c, $a ) = $any( 'comment_content', array_merge( $addr, $content_ids ) );
 	$n             = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE $c", $a ) );
 	if ( $n ) {
 		$add( 'comment', sprintf( '%d comment%s', $n, 1 === $n ? '' : 's' ) );
