@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- New: sets the alt text of an image inside a post's content, matched by attachment ID, or by its path under the uploads folder at any size for images without one. Only fills in missing alt text unless asked to overwrite (never with empty text), skips cover blocks and images that already have that text, and saves a revision. For users who may not post unfiltered HTML, it refuses pages whose other HTML WordPress would strip on saving. Needs WordPress 6.2 or newer; the status endpoint lists `image_alt` under `features` when it is available.
+
 ## 0.4.0
 
 - Supports All in One SEO: titles and descriptions are saved in its own table the way its posts-list quick edit saves them, leaving the post's other SEO settings (robots, social, keyphrases) as they are.
