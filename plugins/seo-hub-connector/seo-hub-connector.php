@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       SEO Hub Connector
  * Plugin URI:        https://github.com/uptouchmedia/wp-plugins/tree/main/plugins/seo-hub-connector
- * Description:       Lets your SEO Hub dashboard read and update SEO titles and meta descriptions. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
- * Version:           0.4.0
+ * Description:       Lets your SEO Hub dashboard read and update SEO titles, meta descriptions and image alt text. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
+ * Version:           0.5.0
  * Requires at least: 5.8
  * Requires PHP:      7.2
  * Author:            Uptouch Media
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SEO_HUB_CONNECTOR_VERSION', '0.4.0' );
+define( 'SEO_HUB_CONNECTOR_VERSION', '0.5.0' );
 define( 'SEO_HUB_CONNECTOR_FILE', __FILE__ );
 
 require_once __DIR__ . '/includes/class-uptouch-plugin-updater.php';
@@ -25,7 +25,7 @@ require_once __DIR__ . '/includes/class-uptouch-plugin-updater.php';
 	'seo-hub-connector',
 	SEO_HUB_CONNECTOR_VERSION,
 	'SEO Hub Connector',
-	'Lets your SEO Hub dashboard read and update SEO titles and meta descriptions.'
+	'Lets your SEO Hub dashboard read and update SEO titles, meta descriptions and image alt text.'
 ) )->register();
 
 /** Which SEO plugin stores the title and description on this site. */
@@ -194,6 +194,95 @@ function seo_hub_read_meta( $post_id ) {
 	);
 }
 
+/**
+ * Identifies a picture at any size. For uploads it is the path under the
+ * uploads folder ("2026/04/photo-300x200.jpg" gives "2026/04/photo.jpg"), so
+ * a file with the same name from another month stays separate; other images
+ * are keyed by host and path. Must match imageKey() in SEO Hub.
+ */
+function seo_hub_image_key( $src ) {
+	$parts = wp_parse_url( (string) $src );
+	$path  = strtolower( rawurldecode( isset( $parts['path'] ) ? $parts['path'] : '' ) );
+	$at    = strpos( $path, '/wp-content/uploads/' );
+	$key   = false !== $at
+		? substr( $path, $at + strlen( '/wp-content/uploads/' ) )
+		: strtolower( isset( $parts['host'] ) ? $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) : '' ) . $path;
+	$key   = preg_replace( '/-\d+x\d+(?=\.[a-z0-9]+$)/', '', $key );
+	return preg_replace( '/-scaled(?=\.[a-z0-9]+$)/', '', $key );
+}
+
+/** Editing images inside post content needs WordPress 6.2's HTML tag processor. */
+function seo_hub_image_alt_available() {
+	return class_exists( 'WP_HTML_Tag_Processor' );
+}
+
+/**
+ * Sets the alt text of one picture wherever it appears in a post's content.
+ * An image with a "wp-image-ID" class matches only by that attachment ID;
+ * other images match by file (see seo_hub_image_key). By default only fills
+ * in missing alt text. Cover blocks are skipped: their alt text is kept in the
+ * block's settings, and changing only the HTML would break the block.
+ *
+ * @return array|WP_Error
+ */
+function seo_hub_set_image_alt( $post_id, $alt, $attachment_id, $image_key, $overwrite ) {
+	$post = get_post( $post_id );
+	// Saving re-filters the whole content for users who may not post
+	// unfiltered HTML; refuse rather than silently strip what an admin added.
+	if ( ! current_user_can( 'unfiltered_html' ) && wp_kses_post( $post->post_content ) !== $post->post_content ) {
+		return new WP_Error(
+			'seo_hub_filtered_content',
+			'This page contains HTML your WordPress user is not allowed to save, so changing it here could remove some of it. Set this alt text in the WordPress editor, or connect SEO Hub with an administrator account.',
+			array( 'status' => 409 )
+		);
+	}
+	$p       = new WP_HTML_Tag_Processor( $post->post_content );
+	$counts  = array( 'matched' => 0, 'updated' => 0, 'skipped_cover' => 0 );
+	$id_rule = $attachment_id ? '/(^|\s)wp-image-' . (int) $attachment_id . '(\s|$)/' : null;
+
+	while ( $p->next_tag( array( 'tag_name' => 'img' ) ) ) {
+		$class = (string) $p->get_attribute( 'class' );
+		$src   = (string) $p->get_attribute( 'src' );
+		$has_id = (bool) preg_match( '/(^|\s)wp-image-\d+(\s|$)/', $class );
+		$match  = ( $has_id && $id_rule )
+			? (bool) preg_match( $id_rule, $class )
+			: ( '' !== $image_key && seo_hub_image_key( $src ) === $image_key );
+		if ( ! $match ) {
+			continue;
+		}
+		++$counts['matched'];
+		if ( preg_match( '/(^|\s)wp-block-cover__image-background(\s|$)/', $class ) ) {
+			++$counts['skipped_cover'];
+			continue;
+		}
+		$current = $p->get_attribute( 'alt' );
+		if ( ! $overwrite && is_string( $current ) && '' !== trim( $current ) ) {
+			continue;
+		}
+		if ( is_string( $current ) && $current === $alt ) {
+			continue; // Already right: no edit, no revision.
+		}
+		$p->set_attribute( 'alt', $alt );
+		++$counts['updated'];
+	}
+
+	if ( $counts['updated'] > 0 ) {
+		// Saved as a normal edit, so WordPress keeps a revision to go back to.
+		$saved = wp_update_post(
+			array(
+				'ID'           => $post_id,
+				'post_content' => wp_slash( $p->get_updated_html() ),
+			),
+			true
+		);
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
+		seo_hub_purge( $post_id );
+	}
+	return array_merge( array( 'id' => (int) $post_id ), $counts );
+}
+
 add_action(
 	'rest_api_init',
 	function () {
@@ -210,6 +299,7 @@ add_action(
 						'version'    => SEO_HUB_CONNECTOR_VERSION,
 						'supported'  => seo_hub_supported(),
 						'seo_plugin' => seo_hub_seo_plugin(),
+						'features'   => seo_hub_image_alt_available() ? array( 'image_alt' ) : array(),
 					);
 				},
 			)
@@ -281,6 +371,46 @@ add_action(
 						return seo_hub_read_meta( $post_id );
 					},
 				),
+			)
+		);
+
+		register_rest_route(
+			'seo-hub/v1',
+			'/image-alt/(?P<id>\d+)',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $can_edit,
+				'args'                => array(
+					'alt'           => array( 'type' => 'string', 'required' => true ),
+					'attachment_id' => array( 'type' => 'integer', 'minimum' => 1 ),
+					'image_key'     => array( 'type' => 'string' ),
+					'overwrite'     => array( 'type' => 'boolean', 'default' => false ),
+				),
+				'callback'            => function ( WP_REST_Request $request ) {
+					if ( ! seo_hub_image_alt_available() ) {
+						return new WP_Error(
+							'seo_hub_needs_wp_6_2',
+							'Setting alt text inside page content needs WordPress 6.2 or newer.',
+							array( 'status' => 501 )
+						);
+					}
+					$attachment_id = (int) $request->get_param( 'attachment_id' );
+					$image_key     = strtolower( trim( (string) $request->get_param( 'image_key' ) ) );
+					if ( ! $attachment_id && '' === $image_key ) {
+						return new WP_Error( 'seo_hub_no_image', 'Say which image: attachment_id or image_key.', array( 'status' => 400 ) );
+					}
+					$alt = seo_hub_clean_text( $request->get_param( 'alt' ) );
+					if ( '' === $alt && $request->get_param( 'overwrite' ) ) {
+						return new WP_Error( 'seo_hub_empty_overwrite', 'Refusing to replace existing alt text with nothing.', array( 'status' => 400 ) );
+					}
+					return seo_hub_set_image_alt(
+						(int) $request['id'],
+						$alt,
+						$attachment_id,
+						$image_key,
+						(bool) $request->get_param( 'overwrite' )
+					);
+				},
 			)
 		);
 	}

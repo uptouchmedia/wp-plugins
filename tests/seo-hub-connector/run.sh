@@ -147,6 +147,34 @@ lines I <3 cakes & tea  " '{title: $t}')" "$API/meta/$PAGE" > /dev/null
   fi
 fi
 
+echo "Image alt text inside content"
+ATT="$(jq -r .att_id "$WORK/setup.json")"
+IMGPOST="$(jq -r .img_post "$WORK/setup.json")"
+content() { curl -s -u "$ADMIN" "$BASE/wp-json/wp/v2/posts/$IMGPOST?context=edit&_fields=content" | jq -r .content.raw; }
+# The alt text of each image in order, "(none)" when it has no alt attribute.
+alts() { content | grep -o '<img[^>]*>' | sed -E -e 's/.*alt="([^"]*)".*/\1/' -e t -e 's/.*/(none)/' | tr '\n' '|'; }
+post_alt() { code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "$1" "$API/image-alt/${2:-$IMGPOST}"; }
+check "reports the image_alt feature" "$(code -u "$ADMIN" "$API/status" > /dev/null; jq -r '.features | index("image_alt") != null' "$WORK/body")" true
+check "subscriber cannot write" "$(code -u "$SUB" -X POST -H 'Content-Type: application/json' -d "{\"alt\":\"x\",\"attachment_id\":$ATT}" "$API/image-alt/$IMGPOST")" 403
+check "missing post is 404" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"alt\":\"x\",\"attachment_id\":$ATT}" "$API/image-alt/999999")" 404
+check "needs an image to match" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d '{"alt":"x"}' "$API/image-alt/$IMGPOST")" 400
+check "fill in by attachment" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"alt\":\"Chocolate cake <b>on</b> a stand\",\"attachment_id\":$ATT}" "$API/image-alt/$IMGPOST")" 200
+check "matched every use of the attachment" "$(jq -r .matched "$WORK/body")" 3
+check "changed only the one without alt text" "$(jq -r .updated "$WORK/body")" 1
+check "left the cover block alone" "$(jq -r .skipped_cover "$WORK/body")" 1
+check "fill in by host and path at another size" "$(post_alt '{"alt":"Sale banner","image_key":"cdn.example.test/img/sale-banner.png"}')" 200
+check "matched the banner" "$(jq -r .updated "$WORK/body")" 1
+check "alt text in the content" "$(alts)" "Chocolate cake on a stand|Sale banner|Keep this||||"
+check "same alt again changes nothing" "$(post_alt "{\"alt\":\"Chocolate cake on a stand\",\"attachment_id\":$ATT}" > /dev/null; jq -r .updated "$WORK/body")" 0
+check "refuses to overwrite with nothing" "$(post_alt "{\"alt\":\"\",\"attachment_id\":$ATT,\"overwrite\":true}")" 400
+check "overwrite when asked" "$(post_alt "$(jq -n --argjson a "$ATT" '{alt: "Cake & \"tea\"", attachment_id: $a, overwrite: true}')")" 200
+check "overwrote both content images, not the cover" "$(jq -r .updated "$WORK/body")" 2
+case "$(content)" in *'alt="Cake &amp; &quot;tea&quot;"'*) pass "quotes and ampersands are escaped" ;; *) fail "quotes and ampersands are escaped" ;; esac
+check "content still has its four image blocks" "$(content | grep -o '<!-- wp:image' | wc -l | tr -d ' ')" 4
+check "the other month's cake-photo.jpg was not touched" "$(alts | cut -d'|' -f6)" ""
+REVS="$(curl -s -u "$ADMIN" "$BASE/wp-json/wp/v2/posts/$IMGPOST/revisions?_fields=id" | jq length)"
+[ "${REVS:-0}" -ge 1 ] && pass "a revision was saved ($REVS)" || fail "a revision was saved (got '$REVS')"
+
 echo "Updates"
 check "update check runs" "$(code -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/update-check")" 200
 check "offers the newest usable release, found on page 2" "$(jq -r .offered "$WORK/body")" 90.4.0

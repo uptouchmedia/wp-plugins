@@ -20,6 +20,32 @@ if ( function_exists( 'aioseo' ) && class_exists( 'AIOSEO\\Plugin\\Common\\Model
 	$row->save();
 }
 
+// An image attachment and a post that uses it in several ways, for the alt text endpoint.
+$uploads_url = wp_upload_dir()['baseurl'];
+$att_id      = wp_insert_attachment(
+	array( 'post_mime_type' => 'image/jpeg', 'post_title' => 'Cake photo', 'post_status' => 'inherit', 'guid' => $uploads_url . '/cake-photo.jpg' ),
+	'cake-photo.jpg'
+);
+$img_post = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'publish',
+		'post_title'   => 'Image test',
+		'post_content' => implode(
+			"\n",
+			array(
+				'<!-- wp:image {"id":' . $att_id . '} --><figure class="wp-block-image size-large"><img src="' . $uploads_url . '/cake-photo-1024x768.jpg" alt="" class="wp-image-' . $att_id . '"/></figure><!-- /wp:image -->',
+				'<!-- wp:image --><figure class="wp-block-image"><img src="https://cdn.example.test/img/Sale-Banner-300x200.png"/></figure><!-- /wp:image -->',
+				'<!-- wp:image {"id":' . $att_id . '} --><figure class="wp-block-image"><img src="' . $uploads_url . '/cake-photo.jpg" alt="Keep this" class="wp-image-' . $att_id . '"/></figure><!-- /wp:image -->',
+				'<!-- wp:cover {"id":' . $att_id . '} --><div class="wp-block-cover"><img class="wp-block-cover__image-background wp-image-' . $att_id . '" alt="" src="' . $uploads_url . '/cake-photo.jpg"/></div><!-- /wp:cover -->',
+				'<!-- wp:paragraph --><p>Unrelated <img src="' . $uploads_url . '/other.jpg" alt=""/></p><!-- /wp:paragraph -->',
+				// Same file name, another upload month, another attachment: must never match.
+				'<!-- wp:image --><figure class="wp-block-image"><img src="' . $uploads_url . '/2025/01/cake-photo.jpg" alt="" class="wp-image-' . ( $att_id + 1000 ) . '"/></figure><!-- /wp:image -->',
+			)
+		),
+	)
+);
+
 list( $admin_pw ) = WP_Application_Passwords::create_new_application_password( $admin->ID, array( 'name' => 'ci' ) );
 list( $sub_pw )   = WP_Application_Passwords::create_new_application_password( $sub_id, array( 'name' => 'ci' ) );
 
@@ -27,6 +53,6 @@ $uploads = wp_upload_dir();
 wp_mkdir_p( $uploads['basedir'] );
 file_put_contents(
 	$uploads['basedir'] . '/seo-hub-test.json',
-	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ) ) )
+	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post ) )
 );
 echo 'setup done';
