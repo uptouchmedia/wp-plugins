@@ -13,6 +13,12 @@ $page_id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publi
 // With All in One SEO, give the page other settings that a title or
 // description write must leave alone.
 if ( function_exists( 'aioseo' ) && class_exists( 'AIOSEO\\Plugin\\Common\\Models\\Post' ) ) {
+	// All in One SEO 5.0.7+ creates a post's first row with INSERT ... ON DUPLICATE KEY
+	// UPDATE ... LAST_INSERT_ID(), which Playground's SQLite database cannot run (MySQL can).
+	// Create the row plainly, so every save below is an update, as on a site in use.
+	global $wpdb;
+	$now = gmdate( 'Y-m-d H:i:s' );
+	$wpdb->insert( $wpdb->prefix . 'aioseo_posts', array( 'post_id' => $page_id, 'created' => $now, 'updated' => $now ) );
 	$row                 = \AIOSEO\Plugin\Common\Models\Post::getPost( $page_id );
 	$row->robots_default = false;
 	$row->robots_noindex = true;
