@@ -192,7 +192,12 @@ function seo_hub_html_remove_link( $html, $phrase, $href ) {
 
 /** True when the page is built with Elementor and Elementor is running, so its data, not the post content, is what visitors see. */
 function seo_hub_elementor_built( $post_id ) {
-	return did_action( 'elementor/loaded' ) && 'builder' === get_post_meta( $post_id, '_elementor_edit_mode', true );
+	/**
+	 * Whether Elementor is running. Filterable so tests can say so without
+	 * firing Elementor's own hooks, which other plugins act on.
+	 */
+	$active = (bool) apply_filters( 'seo_hub_elementor_active', did_action( 'elementor/loaded' ) > 0 );
+	return $active && 'builder' === get_post_meta( $post_id, '_elementor_edit_mode', true );
 }
 
 /**

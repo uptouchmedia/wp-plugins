@@ -122,16 +122,10 @@ function seo_hub_test_update_check() {
 	);
 }
 
-// Stands in for Elementor being active, so the connector edits Elementor data
-// for pages marked as built with it.
-add_action(
-	'plugins_loaded',
-	function () {
-		if ( ! did_action( 'elementor/loaded' ) ) {
-			do_action( 'elementor/loaded' );
-		}
-	}
-);
+// Tells the connector Elementor is active, so it edits Elementor data for pages
+// marked as built with it. (Firing Elementor's own "loaded" hook instead would make
+// other plugins, such as All in One SEO, load their Elementor integrations and fail.)
+add_filter( 'seo_hub_elementor_active', '__return_true' );
 
 /*
  * GET /wp-json/seo-hub-test/v1/elementor/<id>
