@@ -13,11 +13,19 @@ $page_id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publi
 // With All in One SEO, give the page other settings that a title or
 // description write must leave alone.
 if ( function_exists( 'aioseo' ) && class_exists( 'AIOSEO\\Plugin\\Common\\Models\\Post' ) ) {
+	// All in One SEO 5.0.7+ creates a post's first row with INSERT ... ON DUPLICATE KEY
+	// UPDATE ... LAST_INSERT_ID(), which Playground's SQLite database cannot run (MySQL can).
+	// Create the row plainly, so every save below is an update, as on a site in use.
+	global $wpdb;
+	$now = gmdate( 'Y-m-d H:i:s' );
+	$wpdb->insert( $wpdb->prefix . 'aioseo_posts', array( 'post_id' => $page_id, 'created' => $now, 'updated' => $now ) );
 	$row                 = \AIOSEO\Plugin\Common\Models\Post::getPost( $page_id );
 	$row->robots_default = false;
 	$row->robots_noindex = true;
 	$row->og_title       = 'KEEP-OG-TITLE';
 	$row->save();
+	// 5.0.1+ records the database's answer when a save fails.
+	$aioseo_error = isset( $row->lastError ) ? (string) $row->lastError : '';
 }
 
 // An image attachment and a post that uses it in several ways, for the alt text endpoint.
@@ -81,6 +89,23 @@ update_post_meta( $page_id, 'hero', (string) $acf );
 update_post_meta( $page_id, '_hero', 'field_6512abc' );
 $media = compact( 'unused', 'featured', 'in_draft', 'builder', 'icon', 'gallery', 'edited', 'serial', 'excerpt', 'no_file', 'numbered', 'acf' );
 
+// Posts for the internal-link endpoint: one with block content, and one built with Elementor.
+$link_post = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'publish',
+		'post_title'   => 'Link test',
+		'post_content' => '<!-- wp:heading --><h2>Celebration cakes</h2><!-- /wp:heading --><!-- wp:paragraph --><p>We bake <strong>fresh</strong> celebration cakes to order.</p><!-- /wp:paragraph -->',
+	)
+);
+$el_post = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Elementor test', 'post_content' => '<p>Old copy</p>' ) );
+update_post_meta( $el_post, '_elementor_edit_mode', 'builder' );
+update_post_meta(
+	$el_post,
+	'_elementor_data',
+	wp_slash( wp_json_encode( array( array( 'elements' => array( array( 'widgetType' => 'heading', 'settings' => array( 'title' => 'Celebration cakes' ) ), array( 'widgetType' => 'text-editor', 'settings' => array( 'editor' => '<p>Ask about our celebration cakes.</p>' ) ) ) ) ) ) )
+);
+
 list( $admin_pw ) = WP_Application_Passwords::create_new_application_password( $admin->ID, array( 'name' => 'ci' ) );
 list( $sub_pw )   = WP_Application_Passwords::create_new_application_password( $sub_id, array( 'name' => 'ci' ) );
 
@@ -88,6 +113,6 @@ $uploads = wp_upload_dir();
 wp_mkdir_p( $uploads['basedir'] );
 file_put_contents(
 	$uploads['basedir'] . '/seo-hub-test.json',
-	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post, 'media' => $media ) )
+	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post, 'aioseo_error' => isset( $aioseo_error ) ? $aioseo_error : '', 'link_post' => $link_post, 'el_post' => $el_post, 'media' => $media ) )
 );
 echo 'setup done';

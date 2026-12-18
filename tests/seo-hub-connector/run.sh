@@ -94,6 +94,9 @@ if [ "$SUPPORTED" = false ]; then
   grep -q "SEOHUBDESC" "$WORK/page.html" && fail "no description printed" || pass "no description printed"
 else
   check "admin write accepted" "$STATUS" 200
+  [ "$STATUS" = 200 ] || echo "    answer: $(head -c 500 "$WORK/body")"
+  AIO_SETUP_ERR="$(jq -r '.aioseo_error // empty' "$WORK/setup.json")"
+  [ -z "$AIO_SETUP_ERR" ] || echo "    All in One SEO's error when setting up the test page: $AIO_SETUP_ERR"
   VARS='Cakes %%sep%% %category% 100%ABV %e9'
   code -u "$ADMIN" -X POST -H 'Content-Type: application/json' \
     -d "$(jq -n --arg t "$VARS" '{title: $t}')" "$API/meta/$PAGE" > /dev/null
@@ -200,6 +203,41 @@ check "image with no file is never reported unused" "$(usage "$(M no_file)" used
 check "a page is not an attachment" "$(usage "$PAGE" exists)" false
 check "a missing ID does not exist" "$(usage 999999 exists)" false
 check "at most 20 IDs" "$(code -u "$ADMIN" -X POST -H 'Content-Type: application/json' -d "{\"ids\":$(seq 1 21 | jq -s -c .)}" "$API/media-usage")" 400
+
+echo "Internal links"
+LINKPOST="$(jq -r .link_post "$WORK/setup.json")"
+ELPOST="$(jq -r .el_post "$WORK/setup.json")"
+post_link() { code -u "${3:-$ADMIN}" -X POST -H 'Content-Type: application/json' -d "$1" "$API/internal-link/${2:-$LINKPOST}"; }
+link_body() { jq -n --arg u "$PAGE_URL" --arg p "$1" --argjson r "${2:-false}" '{phrase: $p, url: $u, remove: $r}'; }
+raw() { curl -s -u "$ADMIN" "$BASE/wp-json/wp/v2/posts/$LINKPOST?context=edit&_fields=content" | jq -r .content.raw; }
+HREF="<a href=\"$PAGE_URL\">"
+check "reports the internal_links feature" "$(code -u "$ADMIN" "$API/status" > /dev/null; jq -r '.features | index("internal_links") != null' "$WORK/body")" true
+check "subscriber cannot add links" "$(post_link "$(link_body 'celebration cakes')" "$LINKPOST" "$SUB")" 403
+check "refuses odd link text" "$(post_link "$(link_body 'cakes <b>')")" 400
+check "refuses another site" "$(post_link '{"phrase":"celebration cakes","url":"https://example.com/"}')" 400
+check "refuses a link to the page itself" "$(post_link "$(jq -n --arg u "$PAGE_URL" '{phrase: "fresh", url: $u}')" "$PAGE")" 400
+check "words not on the page" "$(post_link "$(link_body 'wedding dresses')")" 404
+check "words found, but not in that sentence" "$(post_link "$(jq -n --arg u "$PAGE_URL" '{phrase: "celebration cakes", url: $u, before: "Nothing like this"}')")" 404
+check "says why" "$(jq -r .code "$WORK/body")" seo_hub_context_not_found
+check "adds the link" "$(post_link "$(jq -n --arg u "$PAGE_URL" '{phrase: "Celebration Cakes", url: $u, before: "We bake fresh", after: "to order."}')")" 200
+check "in the content" "$(jq -r .where "$WORK/body")" content
+check "on the words as written" "$(jq -r .text "$WORK/body")" "celebration cakes"
+check "in the paragraph, not the heading" "$(raw | grep -c "<h2>Celebration cakes</h2>.*<strong>fresh</strong> ${HREF}celebration cakes</a> to order")" 1
+check "still two blocks" "$(raw | grep -o '<!-- wp:' | wc -l | tr -d ' ')" 2
+check "a page that already links is refused" "$(post_link "$(link_body 'to order')")" 409
+check "takes the link back" "$(post_link "$(link_body 'celebration cakes' true)")" 200
+check "the words stay, the link goes" "$(raw | grep -c "<strong>fresh</strong> celebration cakes to order")" 1
+check "nothing left to take back" "$(post_link "$(link_body 'celebration cakes' true)")" 404
+REVS="$(curl -s -u "$ADMIN" "$BASE/wp-json/wp/v2/posts/$LINKPOST/revisions?_fields=id" | jq length)"
+[ "${REVS:-0}" -ge 2 ] && pass "revisions were saved ($REVS)" || fail "revisions were saved (got '$REVS')"
+eldata() { curl -s -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/elementor/$ELPOST" | jq -r "$1"; }
+check "adds the link on an Elementor page" "$(post_link "$(link_body 'celebration cakes')" "$ELPOST")" 200
+check "in Elementor's data" "$(jq -r .where "$WORK/body")" elementor
+check "in the text widget" "$(eldata '.data[0].elements[1].settings.editor')" "<p>Ask about our ${HREF}celebration cakes</a>.</p>"
+check "not the heading widget" "$(eldata '.data[0].elements[0].settings.title')" "Celebration cakes"
+check "an Elementor page that already links is refused" "$(post_link "$(link_body 'celebration cakes')" "$ELPOST")" 409
+check "takes it back on Elementor" "$(post_link "$(link_body 'celebration cakes' true)" "$ELPOST")" 200
+check "the Elementor text is as before" "$(eldata '.data[0].elements[1].settings.editor')" "<p>Ask about our celebration cakes.</p>"
 
 echo "Updates"
 check "update check runs" "$(code -u "$ADMIN" "$BASE/wp-json/seo-hub-test/v1/update-check")" 200
