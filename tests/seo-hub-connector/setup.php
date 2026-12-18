@@ -18,6 +18,8 @@ if ( function_exists( 'aioseo' ) && class_exists( 'AIOSEO\\Plugin\\Common\\Model
 	$row->robots_noindex = true;
 	$row->og_title       = 'KEEP-OG-TITLE';
 	$row->save();
+	// 5.0.1+ records the database's answer when a save fails.
+	$aioseo_error = isset( $row->lastError ) ? (string) $row->lastError : '';
 }
 
 // An image attachment and a post that uses it in several ways, for the alt text endpoint.
@@ -105,6 +107,6 @@ $uploads = wp_upload_dir();
 wp_mkdir_p( $uploads['basedir'] );
 file_put_contents(
 	$uploads['basedir'] . '/seo-hub-test.json',
-	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post, 'link_post' => $link_post, 'el_post' => $el_post, 'media' => $media ) )
+	wp_json_encode( array( 'admin_pw' => $admin_pw, 'sub_pw' => $sub_pw, 'page_id' => $page_id, 'page_url' => get_permalink( $page_id ), 'att_id' => $att_id, 'img_post' => $img_post, 'aioseo_error' => isset( $aioseo_error ) ? $aioseo_error : '', 'link_post' => $link_post, 'el_post' => $el_post, 'media' => $media ) )
 );
 echo 'setup done';

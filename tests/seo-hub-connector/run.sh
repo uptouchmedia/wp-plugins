@@ -94,6 +94,9 @@ if [ "$SUPPORTED" = false ]; then
   grep -q "SEOHUBDESC" "$WORK/page.html" && fail "no description printed" || pass "no description printed"
 else
   check "admin write accepted" "$STATUS" 200
+  [ "$STATUS" = 200 ] || echo "    answer: $(head -c 500 "$WORK/body")"
+  AIO_SETUP_ERR="$(jq -r '.aioseo_error // empty' "$WORK/setup.json")"
+  [ -z "$AIO_SETUP_ERR" ] || echo "    All in One SEO's error when setting up the test page: $AIO_SETUP_ERR"
   VARS='Cakes %%sep%% %category% 100%ABV %e9'
   code -u "$ADMIN" -X POST -H 'Content-Type: application/json' \
     -d "$(jq -n --arg t "$VARS" '{title: $t}')" "$API/meta/$PAGE" > /dev/null
