@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       SEO Hub Connector
  * Plugin URI:        https://github.com/uptouchmedia/wp-plugins/tree/main/plugins/seo-hub-connector
- * Description:       Lets your SEO Hub dashboard read and update SEO titles, meta descriptions and image alt text. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
- * Version:           0.6.0
+ * Description:       Lets your SEO Hub dashboard read and update SEO titles, meta descriptions, image alt text and internal links. Works with Yoast SEO, Rank Math, SEOPress, The SEO Framework and All in One SEO, or outputs the tags itself when no SEO plugin is active.
+ * Version:           0.7.0
  * Requires at least: 5.8
  * Requires PHP:      7.2
  * Author:            Uptouch Media
@@ -16,16 +16,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SEO_HUB_CONNECTOR_VERSION', '0.6.0' );
+define( 'SEO_HUB_CONNECTOR_VERSION', '0.7.0' );
 define( 'SEO_HUB_CONNECTOR_FILE', __FILE__ );
 
 require_once __DIR__ . '/includes/class-uptouch-plugin-updater.php';
+require_once __DIR__ . '/includes/internal-links.php';
 ( new Uptouch_Plugin_Updater(
 	__FILE__,
 	'seo-hub-connector',
 	SEO_HUB_CONNECTOR_VERSION,
 	'SEO Hub Connector',
-	'Lets your SEO Hub dashboard read and update SEO titles, meta descriptions and image alt text.'
+	'Lets your SEO Hub dashboard read and update SEO titles, meta descriptions, image alt text and internal links.'
 ) )->register();
 
 /** Which SEO plugin stores the title and description on this site. */
@@ -486,7 +487,7 @@ add_action(
 						'version'    => SEO_HUB_CONNECTOR_VERSION,
 						'supported'  => seo_hub_supported(),
 						'seo_plugin' => seo_hub_seo_plugin(),
-						'features'   => array_merge( seo_hub_image_alt_available() ? array( 'image_alt' ) : array(), array( 'media_usage' ) ),
+						'features'   => array_merge( seo_hub_image_alt_available() ? array( 'image_alt' ) : array(), array( 'media_usage', 'internal_links' ) ),
 					);
 				},
 			)
@@ -590,6 +591,32 @@ add_action(
 						$out[ $id ] = array( 'exists' => true, 'used' => (bool) $where, 'where' => $where );
 					}
 					return array( 'results' => $out );
+				},
+			)
+		);
+
+		register_rest_route(
+			'seo-hub/v1',
+			'/internal-link/(?P<id>\d+)',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $can_edit,
+				'args'                => array(
+					'phrase' => array( 'type' => 'string', 'required' => true ),
+					'url'    => array( 'type' => 'string', 'required' => true ),
+					'remove' => array( 'type' => 'boolean', 'default' => false ),
+					'before' => array( 'type' => 'string', 'default' => '', 'maxLength' => 400 ),
+					'after'  => array( 'type' => 'string', 'default' => '', 'maxLength' => 400 ),
+				),
+				'callback'            => function ( WP_REST_Request $request ) {
+					return seo_hub_internal_link(
+						(int) $request['id'],
+						trim( (string) $request->get_param( 'phrase' ) ),
+						trim( (string) $request->get_param( 'url' ) ),
+						(bool) $request->get_param( 'remove' ),
+						(string) $request->get_param( 'before' ),
+						(string) $request->get_param( 'after' )
+					);
 				},
 			)
 		);

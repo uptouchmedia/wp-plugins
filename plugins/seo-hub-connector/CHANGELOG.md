@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- New: adds a link to another page on the same site on words already in a page's text, and can take back a link it added. The link goes on the first place the words appear (any case, spaces or hyphens between words, a plural on the last word) in a paragraph, list or table, never in a heading, button, existing link, code, shortcode or block settings. Pages built with Elementor are changed in their text widgets, with Elementor's cached copies of the page cleared; other pages in their content, as a normal edit WordPress keeps a revision of. Refuses when the page already links to that page, links to itself, or (for users who may not post unfiltered HTML) has other HTML WordPress would strip on saving. The status endpoint lists `internal_links` under `features`.
+
 ## 0.6.0
 
 - New: reports where Media Library images are still used (up to 20 per request), so SEO Hub can offer only truly unused images for deletion. Looks at the content and excerpts of every post, page and custom item in any status, the trash included (not revisions); post settings (featured images, page-builder data such as Elementor's, galleries, custom fields); site settings (logo, icon, theme and plugin settings, widgets); term images; user settings; and comments. Matches every file name the image has had (scaled, edited) and its ID in classes, block settings, shortcodes such as `[gallery ids="…"]`, lists and serialized settings. An image with no file recorded is always reported as used. Matches err towards "used". Needs a user who can edit others' posts and upload files; the status endpoint lists `media_usage` under `features`.

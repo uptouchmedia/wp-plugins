@@ -121,3 +121,37 @@ function seo_hub_test_update_check() {
 		'manifest_calls' => $manifest_calls,
 	);
 }
+
+// Stands in for Elementor being active, so the connector edits Elementor data
+// for pages marked as built with it.
+add_action(
+	'plugins_loaded',
+	function () {
+		if ( ! did_action( 'elementor/loaded' ) ) {
+			do_action( 'elementor/loaded' );
+		}
+	}
+);
+
+/*
+ * GET /wp-json/seo-hub-test/v1/elementor/<id>
+ * The page's Elementor data as stored, to check what a link write changed.
+ */
+add_action(
+	'rest_api_init',
+	function () {
+		register_rest_route(
+			'seo-hub-test/v1',
+			'/elementor/(?P<id>\\d+)',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => function () {
+					return current_user_can( 'edit_posts' );
+				},
+				'callback'            => function ( WP_REST_Request $request ) {
+					return array( 'data' => json_decode( get_post_meta( (int) $request['id'], '_elementor_data', true ), true ) );
+				},
+			)
+		);
+	}
+);
