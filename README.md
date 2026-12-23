@@ -5,6 +5,7 @@ Custom WordPress plugins by Uptouch Media, one folder per plugin under `plugins/
 | Plugin | What it does |
 |---|---|
 | [seo-hub-connector](plugins/seo-hub-connector) | Lets the SEO Hub dashboard read and update SEO titles and meta descriptions. |
+| [uptouch-dispatch](plugins/uptouch-dispatch) | Newsletters: signup forms, double opt-in and a composer, sent through Resend. |
 
 ## Installing
 
@@ -37,6 +38,12 @@ To run one integration test locally (needs Node 24.18+ and `jq`):
 
 ```bash
 tests/seo-hub-connector/run.sh wordpress-seo
+```
+
+The uptouch-dispatch tests run on native PHP with a stand-in for the Resend API, so they need no account and send no email (needs PHP 7.4+, Python 3 with `requests`, and `git`):
+
+```bash
+tests/uptouch-dispatch/run.sh
 ```
 
 To build a zip without releasing:

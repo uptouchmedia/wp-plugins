@@ -39,3 +39,36 @@ jobs:
           node-version: 24
       - name: Run against WordPress Playground
         run: tests/seo-hub-connector/run.sh ${{ matrix.seo }}
+
+  uptouch-dispatch:
+    name: uptouch-dispatch on ${{ matrix.db }}, PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { db: sqlite, php: "7.4" }
+          - { db: mysql, php: "8.4" }
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wp
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mysqli, pdo_sqlite, mbstring
+          tools: none
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Run against WordPress with a stand-in Resend API
+        run: tests/uptouch-dispatch/run.sh ${{ matrix.db }}

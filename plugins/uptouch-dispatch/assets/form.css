@@ -1,0 +1,13 @@
+.updp-form{max-width:640px}
+.updp-form .updp-heading{margin:0 0 .35em}
+.updp-form .updp-text{margin:0 0 1em}
+.updp-fields{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.updp-fields>div{flex:1 1 180px}
+.updp-fields label{display:block;font-size:.875em;margin-bottom:4px}
+.updp-fields input{box-sizing:border-box;width:100%;font:inherit;padding:11px 12px;border:1px solid #767676;border-radius:6px;background:#fff;color:#222}
+.updp-fields button{font:inherit;font-weight:600;padding:12px 22px;border:0;border-radius:6px;cursor:pointer;background:var(--updp-accent);color:var(--updp-on-accent)}
+.updp-fields button:disabled{opacity:.6;cursor:wait}
+.updp-fields :focus-visible{outline:2px solid var(--updp-accent);outline-offset:2px}
+.updp-status{margin:.75em 0 0}
+.updp-status:empty{display:none}
+.updp-trap{position:absolute!important;left:-9999px!important;height:1px;overflow:hidden}
