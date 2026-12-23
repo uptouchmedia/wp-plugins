@@ -52,6 +52,9 @@ cat > wp/wp-content/mu-plugins/test.php <<'PHP'
 <?php
 add_filter( 'updp_api_base', function () { return 'http://127.0.0.1:9100'; } );
 add_filter( 'pre_wp_mail', '__return_true' );
+// Lets the tests be several visitors, and lower the site-wide limit.
+add_filter( 'updp_client_ip', function ( $ip ) { return $_SERVER['HTTP_X_TEST_IP'] ?? $ip; } );
+add_filter( 'updp_signup_emails_per_hour', function ( $n ) { return get_option( 'test_site_limit', $n ); } );
 PHP
 cat > install.php <<'PHP'
 <?php

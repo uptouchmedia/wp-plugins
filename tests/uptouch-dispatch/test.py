@@ -118,5 +118,86 @@ ok('forged header ignored',php(C%('198.51.100.7','203.0.113.9'))=='198.51.100.7'
 # update or migration without activation
 php("global $wpdb;$wpdb->query('DROP TABLE '.updp_table());delete_option('updp_version');delete_option('updp_live_site');wp_clear_scheduled_hook('updp_hourly');");a.get(A+'index.php')
 ok('repairs itself',php("global $wpdb;echo $wpdb->get_var('SELECT COUNT(*) FROM '.updp_table()).'|'.(int)(bool)wp_next_scheduled('updp_hourly').'|'.updp_live_site_check();".replace("updp_live_site_check()","get_option('updp_live_site')"))=='0|1|127.0.0.1:9000')
+# signup limits, request checks and pending details
+import time
+S=W+'/index.php?rest_route=/uptouch-dispatch/v1/signup'
+N=lambda:len(st()['emails'])
+clear=lambda:(reset(),php("delete_option('updp_limit_hit');delete_option('test_site_limit');"))
+def sql(q):return php("global $wpdb;echo json_encode($wpdb->get_results(str_replace('{t}',updp_table(),base64_decode('%s')),ARRAY_A));echo $wpdb->last_error;"%__import__('base64').b64encode(q.encode()).decode())
+def row(e):
+    r=json.loads(sql("SELECT * FROM {t} WHERE email='%s'"%e));return r[0] if r else None
+main=lambda r:{k:r[k] for k in('first_name','source','requested_at','confirmed_at','status','synced')}
+def ipsu(e,ip,**h):return requests.post(S,json=dict(email=e),headers={'X-Test-IP':ip,**h})
+clear();n=N()
+with cf.ThreadPoolExecutor(8) as ex:rs=list(ex.map(lambda k:ipsu('v6-%d@example.com'%k,'2001:db8:1:2:%x::%x'%(k,k)).status_code,range(80)))
+ok('80 from one /64 = 60 emails, in parallel',N()-n==60 and rs.count(200)==60,(N()-n,rs))
+ok('another /64 is another visitor',ipsu('v6-b@example.com','2001:db8:1:3::1').status_code==200)
+ok('visitor keys',php("echo updp_visitor_key('::ffff:203.0.113.9').'|'.updp_visitor_key('203.0.113.9').'|'.updp_visitor_key('2001:DB8:1:2::5').'|'.updp_visitor_key('');")=='203.0.113.9|203.0.113.9|20010db800010002/64|')
+clear();php("update_option('test_site_limit',7);");n=N()
+for k in range(4):ipsu('s%d@example.com'%k,'198.51.100.1')
+for k in range(5):ipsu('s0@example.com','198.51.100.1')
+x=[ipsu('s%d@example.com'%k,'198.51.100.2').status_code for k in(4,5)];ok('refusals by the limit per address do not use the site limit',N()-n==7 and x==[200,400],(N()-n,x))
+clear();php("update_option('test_site_limit',5);");n=N()
+with cf.ThreadPoolExecutor(8) as ex:rs=list(ex.map(lambda k:ipsu('t%d@example.com'%k,'198.51.100.%d'%k),range(12)))
+ok('site limit stops emails',N()-n==5 and [x.status_code for x in rs].count(400)==7,(N()-n))
+a1=[ipsu(e,'198.51.100.99').text for e in('brandnew@example.com','t0@example.com','ada@example.com')];ok('same answer when full','try again later' in a1[0] and len(set(a1))==1,a1)
+t=a.get(A+'index.php').text;ok('admin told about the limit','reached its limit of 5' in t and 'retries every hour' not in t)
+php("delete_option('test_site_limit');");su('after@example.com');ok('notice stays after a later success','reached its limit of 5' in a.get(A+'index.php').text)
+clear();t0=time.time();php("updp_within_limit('w',2,12);");time.sleep(4);php("updp_within_limit('w',2,12);");x=php("var_export(updp_within_limit('w',2,12));");time.sleep(max(0,t0+13.5-time.time()));y=php("var_export(updp_within_limit('w',2,12));");ok('window ends even when busy',(x,y)==('false','true'),(x,y))
+# who may post
+clear();P=A+'admin-post.php'
+def both(tag,h):
+    n=N();u='%s-%d@example.com'
+    r=requests.post(S,json=dict(email=u%(tag,1)),headers=h);q=requests.post(P,data=dict(action='updp_signup',email=u%(tag,2)),headers=h,allow_redirects=False);return r,q,N()-n
+for tag,h in dict(cross={'Sec-Fetch-Site':'cross-site'},origin={'Origin':'https://evil.example'},sub={'Sec-Fetch-Site':'same-site','Origin':'http://evil.127.0.0.1.example'},null={'Origin':'null'},nullcross={'Origin':'null','Sec-Fetch-Site':'cross-site'}).items():
+    r,q,k=both(tag,h);ok('refused: '+tag,r.status_code==403 and r.json().get('subscribed') is False and q.status_code==403 and k==0,(r.status_code,q.status_code,k))
+for tag,h in dict(own={'Sec-Fetch-Site':'same-origin','Origin':W},bare={},nullown={'Origin':'null','Sec-Fetch-Site':'same-origin'}).items():
+    r,q,k=both(tag,h);ok('accepted: '+tag,r.status_code==200 and 'updp=ok' in q.headers.get('Location','') and k==2,(r.status_code,q.status_code,k))
+n=N();r=requests.get(S+'&_method=POST&email=get@example.com');ok('a link cannot sign anyone up',r.status_code==403 and N()==n,r.text)
+su('btn@example.com');r=requests.post(link(),headers={'Origin':'null','Sec-Fetch-Site':'same-origin'});ok('confirm button with Origin null','You are subscribed' in r.text)
+# names
+def names(e,*l):
+    clear()
+    for x in l:su(e,first_name=x)
+    p=requests.get(link()).text;requests.post(link());return st()['contacts'][e].get('first_name'),p
+for k,l in enumerate([('Ann','Rude'),('Rude','Ann'),('','Rude'),('Ann',''),('Ann','ann'),('Ann','Rude','Rude')]):
+    e='names%d@example.com'%k;g,p=names(e,*l);ok('no name after %s'%(l,),not g and 'first name' not in p and not row(e)['first_name'],(g,row(e)))
+g,p=names('one@example.com','Ann O\'Neil & "Co"');ok('one name kept, shown escaped',g=='Ann O\'Neil & "Co"' and 'first name: Ann O&#039;Neil &amp; &quot;Co&quot;' in p,(g,p[-300:]))
+g,p=names('same@example.com','Zoë','Zoë');ok('same name twice kept',g=='Zoë',g)
+# confirmed details
+clear();su('keep@example.com',first_name='Kay',source=W+'/join/?utm_source=x&email=y#top');w=row('keep@example.com');ok('pending kept apart',w['first_name']=='' and w['pending_name']=='Kay' and w['pending_source']==W+'/join/',w)
+requests.post(link());b=row('keep@example.com');ok('confirmed copies it over',b['first_name']=='Kay' and b['source']==W+'/join/' and b['pending_at'] is None and b['pending_name']=='' and b['token_hash']=='',b)
+time.sleep(1.1);su('keep@example.com',first_name='Mallory',source=W+'/other/');ok('signing up again changes nothing yet',main(row('keep@example.com'))==main(b),row('keep@example.com'))
+t=a.get(A+'edit.php?post_type=updp_newsletter&page=updp-subscribers').text;ok('admin list shows confirmed details','Mallory' not in t and 'Kay' in t)
+sql("UPDATE {t} SET pending_at='2020-01-01 00:00:00' WHERE email='keep@example.com'");l=link();ok('expiry uses the pending date',requests.get(l).status_code==410)
+php("updp_run_hourly();");w=row('keep@example.com');ok('clean-up keeps the subscriber, drops the request',w and main(w)==main(b) and w['pending_at'] is None and w['token_hash']=='',w)
+su('keep@example.com',source=W+'/new/');requests.post(link());w=row('keep@example.com');ok('confirmed again',w['source']==W+'/new/' and w['first_name']=='Kay' and w['confirmed_at']>b['confirmed_at'],w)
+su('old@example.com');sql("UPDATE {t} SET pending_at='2020-01-01 00:00:00' WHERE email='old@example.com'");php("updp_run_hourly();");ok('clean-up deletes the unconfirmed',row('old@example.com') is None)
+for k,(x,y) in enumerate([('https://evil.example/p',''),('javascript:alert(1)',''),('http://127.0.0.1.evil.example/',''),(W+'@evil.example/',''),('',''),(W+'/a?b=c#d',W+'/a')]):
+    clear();su('src%d@example.com'%k,source=x);ok('source %r'%x,row('src%d@example.com'%k)['pending_source']==y,row('src%d@example.com'%k)['pending_source'])
+# a list problem at Resend must not turn an open request into an email every hour
+clear();sql("UPDATE {t} SET synced=0 WHERE email='keep@example.com'");su('keep@example.com');n=N()
+for k in range(3):F({'GET contacts':dict(code=500,n=9)});php("updp_run_hourly();")
+F({});ok('no repeated emails while syncing fails',N()==n,N()-n);php("updp_run_hourly();")
+# update from 0.1.1, with no administrator around
+from hashlib import sha256
+T='f'*64
+def old():
+    clear();sql('DROP TABLE {t}')
+    sql("CREATE TABLE {t} (id bigint(20) unsigned NOT NULL AUTO_INCREMENT, email varchar(191) NOT NULL, first_name varchar(100) NOT NULL DEFAULT '', status varchar(20) NOT NULL DEFAULT 'pending', token_hash varchar(64) NOT NULL DEFAULT '', source varchar(500) NOT NULL DEFAULT '', requested_at datetime NOT NULL, confirmed_at datetime NULL, synced tinyint(1) NOT NULL DEFAULT 0, sync_error varchar(255) NOT NULL DEFAULT '', PRIMARY KEY  (id), UNIQUE KEY email (email), KEY token_hash (token_hash))")
+    sql("INSERT INTO {t} (email,first_name,status,token_hash,source,requested_at,confirmed_at,synced) VALUES ('was@example.com','Was','confirmed','','%s/p?x=1','2026-01-01 10:00:00','2026-01-01 11:00:00',1)"%W)
+    sql("INSERT INTO {t} (email,first_name,status,token_hash,source,requested_at) VALUES ('wait@example.com','Wait','pending','%s','%s/q',UTC_TIMESTAMP())"%(sha256(T.encode()).hexdigest(),W))
+    php("update_option('updp_version','0.1.1');")
+WAS=dict(first_name='Was',source=W+'/p?x=1',requested_at='2026-01-01 10:00:00',confirmed_at='2026-01-01 11:00:00',status='confirmed')
+def same(w):return w and all(w[k]==v for k,v in WAS.items()) and str(w['synced'])=='1' and w['pending_at'] is None
+UL=W+'/?updp_confirm='+T
+old();ok('old table has no new columns','pending_at' not in row('was@example.com'));r=su('first@example.com',first_name='Fay');ok('update: signup first',r.status_code==200 and row('first@example.com')['pending_name']=='Fay' and same(row('was@example.com')) and row('wait@example.com')['pending_name']=='Wait',(r.text,row('was@example.com')))
+requests.post(UL);w=row('wait@example.com');ok('update: old link works',w['status']=='confirmed' and w['first_name']=='Wait' and w['source']==W+'/q' and st()['contacts']['wait@example.com']['first_name']=='Wait',w)
+old();r=requests.get(UL);r2=requests.post(UL);ok('update: confirmation first','first name: Wait' in r.text and 'You are subscribed' in r2.text and same(row('was@example.com')))
+old();php("updp_run_hourly();");ok('update: hourly job first',same(row('was@example.com')) and row('wait@example.com')['pending_name']=='Wait' and opt('updp_version')!='"0.1.1"')
+old();
+with cf.ThreadPoolExecutor(6) as ex:rs=list(ex.map(lambda k:su('up%d@example.com'%k).status_code,range(6)))
+ok('update: several at once',rs==[200]*6 and same(row('was@example.com')) and 'You are subscribed' in requests.post(UL).text,rs)
+requests.get(W+'/');ok('page views leave the table alone',(old(),requests.get(W+'/?pagename=x'))[1] is not None and 'pending_at' not in row('was@example.com'));su('z@example.com')
 print('failures',bad)
 sys.exit(1 if bad else 0)

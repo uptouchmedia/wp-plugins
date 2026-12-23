@@ -5,7 +5,7 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Activation does not run when a plugin updates itself or a site is migrated, so check on every
- * admin visit. Each step is safe to repeat.
+ * admin visit, and before anything that uses the table. Each step is safe to repeat.
  */
 function updp_upgrade() {
 	if ( ! wp_next_scheduled( 'updp_hourly' ) ) {
@@ -14,13 +14,36 @@ function updp_upgrade() {
 	if ( UPDP_VERSION === get_option( 'updp_version' ) ) {
 		return;
 	}
-	updp_install_table();
+	// One request upgrades. Others that arrive meanwhile wait for it, because they need the new table.
+	for ( $try = 0; ! updp_lock( -1 ); $try++ ) {
+		if ( $try >= 20 ) {
+			return;
+		}
+		usleep( 250000 );
+	}
+	if ( UPDP_VERSION !== updp_saved_version() ) {
+		updp_upgrade_locked();
+	}
+	updp_unlock( -1 );
+}
+add_action( 'admin_init', 'updp_upgrade' );
+
+/** The version another request may have just saved, past this request's own cache. */
+function updp_saved_version() {
+	global $wpdb;
+	wp_cache_delete( 'updp_version', 'options' );
+	return $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'updp_version'" );
+}
+
+function updp_upgrade_locked() {
+	if ( ! updp_install_table() ) {
+		return; // The version stays old, so the next call tries again.
+	}
 	if ( get_option( 'updp_settings' ) && ! get_option( 'updp_live_site' ) ) {
 		updp_set_live_site();
 	}
 	update_option( 'updp_version', UPDP_VERSION, false );
 }
-add_action( 'admin_init', 'updp_upgrade' );
 
 /** The site's address without scheme or "www.", so switching to https does not look like a move. */
 function updp_site_address() {
@@ -45,6 +68,14 @@ function updp_note_problem( $message ) {
 	update_option( 'updp_problem', array( time(), mb_substr( $message, 0, 250 ) ), false );
 }
 
+/** Remember that the site-wide signup limit was reached. Later successes do not clear this one. */
+function updp_note_limit( $limit ) {
+	$last = get_option( 'updp_limit_hit' );
+	if ( ! is_array( $last ) || $last[0] < time() - MINUTE_IN_SECONDS ) {
+		update_option( 'updp_limit_hit', array( time(), $limit ), false );
+	}
+}
+
 function updp_clear_problem() {
 	if ( get_option( 'updp_problem' ) ) {
 		delete_option( 'updp_problem' );
@@ -65,6 +96,11 @@ add_action( 'admin_notices', function () {
 	if ( is_array( $problem ) ) {
 		/* translators: 1: time span such as "2 hours", 2: error message */
 		echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Newsletter signups had a problem %1$s ago: %2$s The plugin retries every hour.', 'uptouch-dispatch' ), human_time_diff( $problem[0] ), rtrim( $problem[1], '.' ) . '.' ) ) . $link . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput
+	}
+	$hit = get_option( 'updp_limit_hit' );
+	if ( is_array( $hit ) && $hit[0] > time() - WEEK_IN_SECONDS ) {
+		/* translators: 1: time span such as "2 hours", 2: number of emails */
+		echo '<div class="notice notice-warning"><p>' . esc_html( sprintf( __( 'The newsletter signup form reached its limit of %2$d confirmation emails in an hour, %1$s ago. People who signed up after that were asked to try again later, and no email was sent to them. This can be a busy day or someone misusing the form.', 'uptouch-dispatch' ), human_time_diff( $hit[0] ), $hit[1] ) ) . '</p></div>';
 	}
 } );
 

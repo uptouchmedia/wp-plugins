@@ -6,3 +6,4 @@ delete_option( 'updp_settings' );
 delete_option( 'updp_version' );
 delete_option( 'updp_live_site' );
 delete_option( 'updp_problem' );
+delete_option( 'updp_limit_hit' );
