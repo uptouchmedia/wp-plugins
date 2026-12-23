@@ -82,5 +82,41 @@ ok('author cannot review/send',u.get(A+'admin.php?page=updp-review&post=%d'%i).s
 ok('newsletters not public',requests.get(W+'/index.php?rest_route=/wp/v2/updp_newsletter/%d'%i).status_code in(401,403,404) and requests.get(W+'/index.php?rest_route=/wp/v2/updp_newsletter').json()==[])
 ok('csrf',a.post(A+'admin-post.php',data=dict(action='updp_send',post=i,do='send',confirm=1)).status_code==403)
 pid=int(php("echo wp_insert_post(['post_type'=>'post','post_status'=>'publish','post_title'=>'My post','post_content'=>'Hello [x] world <b>bold</b>']);"));t=a.get(A+'edit.php').text;u=re.search(r'href="([^"]*updp_from_post&#038;post=%d[^"]*|[^"]*updp_from_post&amp;post=%d[^"]*)"'%(pid,pid),t);r=a.get(html.unescape(u[1]));ok('from post','action=edit' in r.url,r.url)
+# hardening
+opt=lambda n:php("echo json_encode(get_option('%s'));"%n)
+reset();n=len(st()['emails']);su('twice@example.com');l1=link();su('twice@example.com');l2=link();ok('either email works',l1==l2 and 'You are subscribed' in requests.post(l1).text)
+reset();n=len(st()['emails']);
+with cf.ThreadPoolExecutor(5) as ex:rs=list(ex.map(lambda _:su('race@example.com').status_code,range(5)))
+ok('same address at once',set(rs)=={200} and php("global $wpdb;echo $wpdb->get_var('SELECT COUNT(*) FROM '.updp_table().\" WHERE email='race@example.com'\");")=='1',rs)
+reset();F({'POST emails':dict(code=429,name='daily_quota_exceeded')});n=len(st()['emails']);r=su('quota@example.com');ok('quota: visitor not turned away',r.status_code==200 and len(st()['emails'])==n,r.text)
+ok('admin told of problem','had a problem' in a.get(A+'index.php').text)
+php("updp_run_hourly();");ok('confirmation sent later',len(st()['emails'])==n+1 and st()['emails'][-1]['to']==['quota@example.com'] and opt('updp_problem')=='false')
+ok('late link works','You are subscribed' in requests.post(link()).text)
+F({'POST emails':dict(code=422)});ok('refused address is reported',su('refused@example.com').status_code==400);n=len(st()['emails']);php("updp_run_hourly();");ok('refused address not retried',len(st()['emails'])==n)
+r=save(from_email='not an email',**ids);ok('typo keeps old address','old value was kept' in r.text and 'hi@example.com' in opt('updp_settings'))
+ok('connection check ok','connection to Resend works' in save(**ids).text)
+ok('unverified domain','not verified yet' in save(from_email='a@new.example',**ids).text);ok('unknown domain','not one of your domains' in save(from_email='a@nope.example',**ids).text)
+ok('wrong segment','could not find' in save(segment_id='zzz',topic_id=top).text);save(**ids)
+open('body2.txt','w').write('<!-- wp:paragraph --><p>Hi {{first_name}}</p><!-- /wp:paragraph --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link">Go</a></div><!-- /wp:button --></div><!-- /wp:buttons -->'+'<!-- wp:paragraph --><p>'+'long '*21000+'</p><!-- /wp:paragraph -->')
+i=new('Warn');ok('clean one has no warnings','will not be filled in' not in form(i)[0]);php("wp_update_post(wp_slash(['ID'=>%d,'post_content'=>file_get_contents('body2.txt')]));"%i);t=form(i)[0];ok('content warnings','{{first_name}} will not be filled in' in t and 'over 100 KB' in t and 'does not go anywhere' in t)
+# scheduled one goes out, then the hourly job notices
+i=new('Due');_,d=form(i);do(i,d,do='schedule',when='2030-01-02T10:00');bid=php("echo get_post_meta(%d,'_updp_broadcast',true);"%i)
+php("wp_delete_post(%d,true);"%i);ok('cannot delete scheduled',php("echo get_post_status(%d);"%i)=='draft')
+requests.post(M+'/_set',json=dict(id=bid,status='sent',sent_at='2026-01-01 10:00:00+00'));php("update_post_meta(%d,'_updp_when',time()-60);updp_run_hourly();"%i);ok('hourly marks it sent',php("echo get_post_meta(%d,'_updp_state',true);"%i)=='sent')
+# a copy of the site
+i=new('OnCopy');j=new('SchedCopy');_,d=form(j);do(j,d,do='schedule',when='2030-01-02T10:00');_,d=form(i);php("update_option('updp_live_site','live.example');");n=len(st()['log']);c=len(st()['broadcasts'])
+r=do(i,d,do='send',confirm=1);ok('copy cannot send',len(st()['broadcasts'])==c and 'live site' in r)
+r=do(j,form(j)[1],do='cancel');ok('copy cannot cancel',len(st()['broadcasts'])==c)
+reset();ok('copy takes no signups',su('copy@example.com').status_code==400);php("updp_run_hourly();");ok('copy never calls Resend',len(st()['log'])==n,st()['log'][n:])
+ok('copy says why','looks like a copy' in a.get(A+'index.php').text);save(**ids);ok('plain save keeps it paused','live.example' in opt('updp_live_site'))
+save(is_live=1,**ids);r=do(i,form(i)[1],do='send',confirm=1);ok('confirmed as live, sends','on its way' in r)
+php("update_option('home','https://www.127.0.0.1:9000');");ok('https and www are not a move',php("var_export(updp_is_copy());")=='false');php("update_option('home','http://127.0.0.1:9000');")
+# Cloudflare
+C="$_SERVER['REMOTE_ADDR']='%s';$_SERVER['HTTP_CF_CONNECTING_IP']='%s';echo updp_client_ip();"
+ok('Cloudflare visitor',php(C%('172.70.1.2','203.0.113.9'))=='203.0.113.9' and php(C%('2606:4700::1','203.0.113.9'))=='203.0.113.9')
+ok('forged header ignored',php(C%('198.51.100.7','203.0.113.9'))=='198.51.100.7' and php(C%('172.72.0.1','203.0.113.9'))=='172.72.0.1')
+# update or migration without activation
+php("global $wpdb;$wpdb->query('DROP TABLE '.updp_table());delete_option('updp_version');delete_option('updp_live_site');wp_clear_scheduled_hook('updp_hourly');");a.get(A+'index.php')
+ok('repairs itself',php("global $wpdb;echo $wpdb->get_var('SELECT COUNT(*) FROM '.updp_table()).'|'.(int)(bool)wp_next_scheduled('updp_hourly').'|'.updp_live_site_check();".replace("updp_live_site_check()","get_option('updp_live_site')"))=='0|1|127.0.0.1:9000')
 print('failures',bad)
 sys.exit(1 if bad else 0)

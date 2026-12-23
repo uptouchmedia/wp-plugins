@@ -57,6 +57,9 @@ function updp_clear_state( $id ) {
 
 /** Refresh for the review screen. Leaves an unfinished send alone while another request holds the lock. */
 function updp_refresh_state_for_view( $id ) {
+	if ( updp_is_copy() ) {
+		return true;
+	}
 	if ( 'sending' !== get_post_meta( $id, '_updp_state', true ) ) {
 		return updp_refresh_state( $id );
 	}
@@ -67,6 +70,28 @@ function updp_refresh_state_for_view( $id ) {
 	$result = updp_refresh_state( $id );
 	updp_unlock( $id );
 	return $result;
+}
+
+/** Settle newsletters whose scheduled time has passed, and sends that were cut short. */
+function updp_refresh_unfinished() {
+	$ids = get_posts( array(
+		'post_type'   => 'updp_newsletter',
+		'post_status' => 'any',
+		'numberposts' => 10,
+		'fields'      => 'ids',
+		'orderby'     => 'rand',
+		'meta_query'  => array( // phpcs:ignore WordPress.DB.SlowDBQuery
+			'relation' => 'OR',
+			array( 'key' => '_updp_state', 'value' => 'sending' ),
+			array(
+				array( 'key' => '_updp_state', 'value' => 'scheduled' ),
+				array( 'key' => '_updp_when', 'value' => time(), 'compare' => '<', 'type' => 'NUMERIC' ),
+			),
+		),
+	) );
+	foreach ( $ids as $id ) {
+		updp_refresh_state_for_view( $id );
+	}
 }
 
 /** Bring the saved state in line with Resend. The caller holds the lock if the state is "sending". Returns an error only when Resend cannot say. */
@@ -169,6 +194,7 @@ function updp_send_locked( $post, $when ) {
 		$status = updp_error_status( $sent );
 		if ( $status >= 400 && $status < 500 ) {
 			updp_clear_state( $post->ID ); // Refused outright, so it did not go out.
+			updp_api( 'DELETE', '/broadcasts/' . rawurlencode( $draft['id'] ) ); // Tidy up; nothing depends on it.
 			return $sent;
 		}
 		// Timeout or server error: it may have gone out. Leave the state for the next check.
@@ -180,6 +206,9 @@ function updp_send_locked( $post, $when ) {
 }
 
 function updp_cancel_newsletter( $id ) {
+	if ( updp_is_copy() ) {
+		return new WP_Error( 'updp_copy', __( 'This looks like a copy of the live site. Cancel the schedule there.', 'uptouch-dispatch' ) );
+	}
 	$b = get_post_meta( $id, '_updp_broadcast', true );
 	if ( 'scheduled' !== get_post_meta( $id, '_updp_state', true ) || ! $b ) {
 		return new WP_Error( 'updp_state', __( 'This newsletter is not scheduled.', 'uptouch-dispatch' ) );
@@ -193,13 +222,15 @@ function updp_cancel_newsletter( $id ) {
 	return true;
 }
 
-/** Trashing a scheduled newsletter would leave it scheduled in Resend, so make them cancel first. */
-add_filter( 'pre_trash_post', function ( $trash, $post ) {
-	if ( 'updp_newsletter' === $post->post_type && 'scheduled' === get_post_meta( $post->ID, '_updp_state', true ) && (int) get_post_meta( $post->ID, '_updp_when', true ) > time() ) {
+/** Trashing or deleting a scheduled newsletter would leave it scheduled in Resend, so make them cancel first. */
+function updp_keep_scheduled( $trash, $post ) {
+	if ( ! updp_is_copy() && 'updp_newsletter' === $post->post_type && 'scheduled' === get_post_meta( $post->ID, '_updp_state', true ) && (int) get_post_meta( $post->ID, '_updp_when', true ) > time() ) {
 		wp_die( esc_html__( 'This newsletter is scheduled. Cancel the schedule on its Review and send screen first.', 'uptouch-dispatch' ), '', array( 'back_link' => true, 'response' => 409 ) );
 	}
 	return $trash;
-}, 10, 2 );
+}
+add_filter( 'pre_trash_post', 'updp_keep_scheduled', 10, 2 );
+add_filter( 'pre_delete_post', 'updp_keep_scheduled', 10, 2 );
 
 add_action( 'admin_post_updp_send', function () {
 	$id = (int) ( $_POST['post'] ?? 0 );
@@ -275,6 +306,9 @@ function updp_review_page() {
 		<?php if ( $missing ) : ?>
 			<div class="notice notice-warning"><p><?php echo esc_html( __( 'Still needed before you can send:', 'uptouch-dispatch' ) . ' ' . implode( ', ', $missing ) . '.' ); ?> <a href="<?php echo esc_url( updp_settings_url() ); ?>"><?php esc_html_e( 'Open settings', 'uptouch-dispatch' ); ?></a></p></div>
 		<?php endif; ?>
+		<?php foreach ( $state ? array() : updp_content_warnings( $post ) as $warning ) : ?>
+			<div class="notice notice-warning"><p><?php echo esc_html( $warning ); ?></p></div>
+		<?php endforeach; ?>
 		<style>.updp-review{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start;margin-top:16px}.updp-review iframe{flex:1 1 480px;min-width:0;height:75vh;border:1px solid #c3c4c7;background:#fff}.updp-review form{flex:0 1 320px;background:#fff;border:1px solid #c3c4c7;padding:4px 20px 20px}.updp-review input[type=email],.updp-review input[type=datetime-local]{width:100%;margin:4px 0 8px}</style>
 		<p><strong><?php esc_html_e( 'Subject:', 'uptouch-dispatch' ); ?></strong> <?php echo esc_html( $subject ? $subject : __( '(none)', 'uptouch-dispatch' ) ); ?><br>
 		<strong><?php esc_html_e( 'From:', 'uptouch-dispatch' ); ?></strong> <?php echo esc_html( updp_from() ); ?><br>

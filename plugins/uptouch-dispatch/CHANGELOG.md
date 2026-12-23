@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1
+
+- Pauses itself on a staging or backup copy of the site, so a copy can never email real subscribers. A moved site is confirmed with one checkbox in the settings.
+- A signup is no longer lost when Resend is down, the daily quota is used up or the key stops working: the confirmation email is sent later, and administrators see a notice.
+- When someone signs up twice, the link in either email works.
+- Saving the settings checks the key, segment, topic and sending domain with Resend. A mistyped address no longer wipes the old one.
+- The review screen warns about emails Gmail would cut short, misspelled placeholders, and buttons without a link.
+- Scheduled newsletters are marked as sent without opening them, and cannot be deleted permanently while still scheduled.
+- The signup limit counts real visitors behind Cloudflare, and is higher (60 an hour) for events and mobile networks where many people share an address.
+- The form still works when a security plugin blocks the REST API.
+- The database table and hourly job repair themselves after an update or a migration.
+
 ## 0.1.0
 
 - First version: signup form (block and shortcode), double opt-in, newsletters written in the block editor or started from a post, test sends, scheduling and sending through Resend. Each site has its own Resend segment and topic.

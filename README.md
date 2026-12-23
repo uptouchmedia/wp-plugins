@@ -5,7 +5,7 @@ Custom WordPress plugins by Uptouch Media, one folder per plugin under `plugins/
 | Plugin | What it does |
 |---|---|
 | [seo-hub-connector](plugins/seo-hub-connector) | Lets the SEO Hub dashboard read and update SEO titles and meta descriptions. |
-| [uptouch-dispatch](plugins/uptouch-dispatch) | Newsletters: signup forms, double opt-in and a composer, sent through Resend. |
+| [uptouch-dispatch](plugins/uptouch-dispatch) | Newsletters: signup forms, double opt-in and a composer, sent through Resend. [Planned improvements](docs/uptouch-dispatch-roadmap.md). |
 
 ## Installing
 

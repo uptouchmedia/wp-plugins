@@ -3,7 +3,7 @@ Contributors: uptouchmedia
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,6 +34,10 @@ A Full access key can reach every contact in the Resend account, whichever site 
 
 Contacts imported straight into Resend do not receive newsletters until they are opted in to the site's topic.
 
-If the site is behind a proxy such as Cloudflare, return the visitor's real address from the updp_client_ip filter. Otherwise visitors share one signup limit (20 an hour).
+Each visitor address can sign up 60 times an hour. Cloudflare is recognised. Behind another proxy, return the visitor's real address from the updp_client_ip filter, or all visitors share one limit.
+
+On a staging or backup copy of the site, signups, sending and cancelling are paused until you confirm in the settings that the copy is now the live site.
+
+Confirmation emails and list updates that fail are tried again every hour by WP-Cron. If WP-Cron is turned off, have the server call wp-cron.php.
 
 Deleting the plugin removes its settings and saved key. Newsletters and the signup record stay in the database.

@@ -61,6 +61,12 @@ function updp_api( $method, $path, $body = null ) {
 	return $json;
 }
 
+/** Whether the same request could work later: no reply, key or domain trouble, quota, or a fault at Resend. */
+function updp_is_temporary( $error ) {
+	$status = updp_error_status( $error );
+	return in_array( $status, array( 0, 401, 403, 429 ), true ) || $status >= 500;
+}
+
 function updp_error_status( $error ) {
 	$data = $error->get_error_data();
 	return is_array( $data ) ? (int) ( $data['status'] ?? 0 ) : 0;

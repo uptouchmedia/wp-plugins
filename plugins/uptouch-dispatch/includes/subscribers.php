@@ -65,9 +65,8 @@ function updp_signup( $email, $first_name, $source ) {
 		return new WP_Error( 'updp_setup', __( 'Signups are not open yet. Please try again later.', 'uptouch-dispatch' ) );
 	}
 
-	// Behind a proxy such as Cloudflare, use the filter to supply the visitor's real address.
-	$ip = apply_filters( 'updp_client_ip', isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '' );
-	if ( ! updp_within_limit( 'ip' . $ip, 20, HOUR_IN_SECONDS ) ) {
+	// Generous, because phones on one mobile network and people at one event share an address.
+	if ( ! updp_within_limit( 'ip' . updp_client_ip(), 60, HOUR_IN_SECONDS ) ) {
 		return new WP_Error( 'updp_busy', __( 'Too many signups from your connection. Please try again in an hour.', 'uptouch-dispatch' ) );
 	}
 	// Stops the form being used to flood someone else's inbox.
@@ -75,30 +74,52 @@ function updp_signup( $email, $first_name, $source ) {
 		return true;
 	}
 
-	$token = wp_generate_password( 40, false );
-	$row   = array(
-		'token_hash'   => hash( 'sha256', $token ),
-		'source'       => mb_substr( esc_url_raw( $source ), 0, 500 ),
-		'requested_at' => current_time( 'mysql', true ),
-	);
-	if ( $first_name ) {
-		$row['first_name'] = $first_name;
-	}
-	// phpcs:ignore WordPress.DB.PreparedSQL
-	$id = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . updp_table() . ' WHERE email = %s', $email ) );
-	$ok = $id
-		? $wpdb->update( updp_table(), $row, array( 'id' => $id ) )
-		: $wpdb->insert( updp_table(), $row + array( 'email' => $email, 'status' => 'pending' ) );
-	if ( false === $ok ) {
+	// IGNORE: the same address may be signing up in another request at this moment.
+	$now = current_time( 'mysql', true );
+	// phpcs:disable WordPress.DB.PreparedSQL
+	$wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO ' . updp_table() . " (email, first_name, status, requested_at) VALUES (%s, %s, 'pending', %s)", $email, $first_name, $now ) );
+	$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . updp_table() . ' WHERE email = %s', $email ) );
+	// phpcs:enable
+	if ( ! $row ) {
+		updp_note_problem( __( 'A signup could not be saved in the database', 'uptouch-dispatch' ) );
 		return new WP_Error( 'updp_db', __( 'Something went wrong. Please try again.', 'uptouch-dispatch' ) );
 	}
+	$change = array( 'source' => mb_substr( esc_url_raw( $source ), 0, 500 ), 'requested_at' => $now );
+	if ( $first_name ) {
+		$change['first_name'] = $first_name;
+	}
+	$wpdb->update( updp_table(), $change, array( 'id' => $row->id ) );
 
-	$sent = updp_send_confirmation( $email, $token );
-	if ( is_wp_error( $sent ) ) {
-		$wpdb->update( updp_table(), array( 'sync_error' => mb_substr( $sent->get_error_message(), 0, 250 ) ), array( 'email' => $email ) );
-		return new WP_Error( 'updp_mail', __( 'We could not send the confirmation email. Please try again later.', 'uptouch-dispatch' ) );
+	$sent = updp_confirm_by_email( $row );
+	if ( is_wp_error( $sent ) && ! updp_is_temporary( $sent ) ) {
+		return new WP_Error( 'updp_mail', __( 'We could not send a confirmation email to that address. Please check it and try again.', 'uptouch-dispatch' ) );
 	}
 	return true;
+}
+
+/**
+ * Email the confirmation link, and record the outcome.
+ *
+ * The token stays the same until it is used, so when someone signs up twice, the link in either
+ * email works. A row with both a token and an error is one the hourly job tries again.
+ */
+function updp_confirm_by_email( $row ) {
+	global $wpdb;
+	$token = hash_hmac( 'sha256', $row->id . '|' . $row->email . '|' . $row->confirmed_at, wp_salt( 'auth' ) );
+	$wpdb->update( updp_table(), array( 'token_hash' => hash( 'sha256', $token ), 'sync_error' => '' ), array( 'id' => $row->id ) );
+	$sent = updp_send_confirmation( $row->email, $token );
+	if ( ! is_wp_error( $sent ) ) {
+		updp_clear_problem();
+		return true;
+	}
+	$change = array( 'sync_error' => mb_substr( $sent->get_error_message(), 0, 250 ) );
+	if ( updp_is_temporary( $sent ) ) {
+		updp_note_problem( $sent->get_error_message() );
+	} else {
+		$change['token_hash'] = '';
+	}
+	$wpdb->update( updp_table(), $change, array( 'id' => $row->id ) );
+	return $sent;
 }
 
 function updp_send_confirmation( $email, $token ) {
@@ -129,6 +150,9 @@ add_action( 'template_redirect', function () {
 	if ( ! isset( $_GET['updp_confirm'] ) || ! is_string( $_GET['updp_confirm'] ) ) {
 		return;
 	}
+	if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+		define( 'DONOTCACHEPAGE', true ); // Understood by the common page cache plugins.
+	}
 	nocache_headers();
 	header( 'Referrer-Policy: no-referrer' );
 	global $wpdb;
@@ -153,7 +177,7 @@ add_action( 'template_redirect', function () {
 	updp_sync_row( $row ); // On failure the hourly job tries again.
 	/* translators: %s: brand name */
 	updp_message_page( __( 'You are subscribed', 'uptouch-dispatch' ), sprintf( __( 'Thank you. The next %s newsletter will come to your inbox.', 'uptouch-dispatch' ), $brand ) );
-} );
+}, 0 );
 
 /** A small standalone page, so it looks right under any theme. $action is trusted HTML. */
 function updp_message_page( $title, $text, $action = '', $status = 200 ) {
@@ -176,18 +200,45 @@ function updp_sync_row( $row ) {
 		array( 'synced' => is_wp_error( $res ) ? 0 : 1, 'sync_error' => is_wp_error( $res ) ? mb_substr( $res->get_error_message(), 0, 250 ) : '' ),
 		array( 'id' => $row->id )
 	);
+	if ( is_wp_error( $res ) ) {
+		updp_note_problem( $res->get_error_message() );
+	} else {
+		updp_clear_problem();
+	}
 	return $res;
 }
 
-/** Retry failed syncs, and forget people who never confirmed. */
+/** The hourly job. One run at a time, and none on a copy of the site. */
 function updp_run_hourly() {
-	global $wpdb;
-	// phpcs:disable WordPress.DB.PreparedSQL
-	$rows = $wpdb->get_results( 'SELECT * FROM ' . updp_table() . " WHERE status = 'confirmed' AND synced = 0 ORDER BY id LIMIT 25" );
-	foreach ( $rows as $row ) {
-		updp_sync_row( $row );
+	if ( updp_is_copy() || ! updp_lock( 0 ) ) {
+		return;
 	}
-	$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . updp_table() . " WHERE status = 'pending' AND requested_at < %s", gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ) );
+	updp_retry_signups();
+	updp_refresh_unfinished();
+	updp_unlock( 0 );
+}
+
+/** Finish what failed earlier, and forget people who never confirmed. */
+function updp_retry_signups() {
+	global $wpdb;
+	$ago = function ( $days ) {
+		return gmdate( 'Y-m-d H:i:s', time() - $days * DAY_IN_SECONDS );
+	};
+	// phpcs:disable WordPress.DB.PreparedSQL
+	// Random order, so a few addresses that always fail cannot hold up the rest.
+	$jobs = array(
+		'updp_sync_row'         => $wpdb->get_results( 'SELECT * FROM ' . updp_table() . " WHERE status = 'confirmed' AND synced = 0 ORDER BY RAND() LIMIT 25" ),
+		'updp_confirm_by_email' => $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . updp_table() . " WHERE token_hash <> '' AND sync_error <> '' AND requested_at > %s ORDER BY RAND() LIMIT 25", $ago( 3 ) ) ),
+	);
+	foreach ( $jobs as $job => $rows ) {
+		foreach ( $rows as $row ) {
+			$res = $job( $row );
+			if ( is_wp_error( $res ) && updp_is_temporary( $res ) ) {
+				break; // Resend is unreachable or refusing us, so the rest would fail too.
+			}
+		}
+	}
+	$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . updp_table() . " WHERE status = 'pending' AND requested_at < %s", $ago( 30 ) ) );
 	// phpcs:enable
 }
 add_action( 'updp_hourly', 'updp_run_hourly' );

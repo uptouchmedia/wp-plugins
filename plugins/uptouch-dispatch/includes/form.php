@@ -60,7 +60,7 @@ function updp_form_html( $atts ) {
 }
 
 function updp_check_inbox_text() {
-	return __( 'Almost there. Check your inbox and confirm your subscription.', 'uptouch-dispatch' );
+	return __( 'Almost there. Check your inbox in the next few minutes and confirm your subscription.', 'uptouch-dispatch' );
 }
 
 /*
@@ -80,8 +80,8 @@ add_action( 'rest_api_init', function () {
 		'callback'            => function ( WP_REST_Request $r ) {
 			$res = '' !== $r['website'] ? true : updp_signup( $r['email'], $r['first_name'], $r['source'] );
 			return is_wp_error( $res )
-				? new WP_REST_Response( array( 'message' => $res->get_error_message() ), 400 )
-				: new WP_REST_Response( array( 'message' => updp_check_inbox_text() ) );
+				? new WP_REST_Response( array( 'subscribed' => false, 'message' => $res->get_error_message() ), 400 )
+				: new WP_REST_Response( array( 'subscribed' => true, 'message' => updp_check_inbox_text() ) );
 		},
 	) );
 } );

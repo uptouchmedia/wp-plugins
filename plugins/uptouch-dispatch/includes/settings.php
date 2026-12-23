@@ -29,6 +29,9 @@ function updp_from() {
 function updp_missing( $for_newsletter = false ) {
 	$s       = updp_settings();
 	$missing = array();
+	if ( updp_is_copy() ) {
+		$missing[] = __( 'confirmation that this is the live site', 'uptouch-dispatch' );
+	}
 	if ( ! updp_api_key() ) {
 		$missing[] = __( 'Resend API key', 'uptouch-dispatch' );
 	}
@@ -85,7 +88,19 @@ add_action( 'admin_post_updp_save_settings', function () {
 		'segment_id' => sanitize_text_field( $in['segment_id'] ?? '' ),
 		'topic_id'   => sanitize_text_field( $in['topic_id'] ?? '' ),
 	);
+	// A typing mistake must not silently wipe an address that works.
+	$rejected = array();
+	foreach ( array( 'from_email' => __( 'From address', 'uptouch-dispatch' ), 'reply_to' => __( 'Reply-to address', 'uptouch-dispatch' ) ) as $field => $label ) {
+		$typed = trim( (string) ( $in[ $field ] ?? '' ) );
+		if ( '' !== $typed && ( ! is_email( $typed ) || $typed !== $new[ $field ] ) ) {
+			$new[ $field ] = $old[ $field ];
+			$rejected[]    = $label;
+		}
+	}
 	update_option( 'updp_settings', $new, false );
+	if ( ! empty( $in['is_live'] ) || ! get_option( 'updp_live_site' ) ) {
+		updp_set_live_site();
+	}
 
 	$key = trim( sanitize_text_field( $in['api_key'] ?? '' ) );
 	if ( ! empty( $in['remove_key'] ) ) {
@@ -100,6 +115,20 @@ add_action( 'admin_post_updp_save_settings', function () {
 		$notice = is_wp_error( $result )
 			? array( 'error', $result->get_error_message() )
 			: array( 'success', __( 'Settings saved. This site now has its own segment and topic in Resend.', 'uptouch-dispatch' ) );
+	}
+	if ( 'success' === $notice[0] ) {
+		if ( $rejected ) {
+			/* translators: %s: field names */
+			$notice = array( 'error', sprintf( __( 'Not a valid email address, so the old value was kept: %s. Everything else was saved.', 'uptouch-dispatch' ), implode( ', ', $rejected ) ) );
+		} elseif ( ! updp_missing() ) {
+			$check = updp_check_connection();
+			if ( is_wp_error( $check ) ) {
+				$notice = array( 'warning', __( 'Settings saved, but there is a problem.', 'uptouch-dispatch' ) . ' ' . $check->get_error_message() );
+			} else {
+				updp_clear_problem();
+				$notice[1] .= ' ' . __( 'The connection to Resend works.', 'uptouch-dispatch' );
+			}
+		}
 	}
 	updp_flash( $notice[0], $notice[1] );
 	wp_safe_redirect( updp_settings_url() );
@@ -161,6 +190,14 @@ function updp_settings_page() {
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="updp_save_settings">
 			<?php wp_nonce_field( 'updp_settings' ); ?>
+			<?php if ( updp_is_copy() ) : ?>
+				<p><label><input type="checkbox" name="is_live" value="1">
+					<?php
+					/* translators: %s: site address */
+					echo esc_html( sprintf( __( 'This is now the live site. It replaces %s and may email its subscribers.', 'uptouch-dispatch' ), get_option( 'updp_live_site' ) ) );
+					?>
+				</label></p>
+			<?php endif; ?>
 			<h2><?php esc_html_e( 'Resend connection', 'uptouch-dispatch' ); ?></h2>
 			<table class="form-table" role="presentation">
 				<tr>
@@ -198,7 +235,7 @@ function updp_settings_page() {
 				</tr>
 			</table>
 			<p class="submit">
-				<button class="button button-primary" name="save" value="1"><?php esc_html_e( 'Save settings', 'uptouch-dispatch' ); ?></button>
+				<button class="button button-primary" name="save" value="1"><?php esc_html_e( 'Save and check connection', 'uptouch-dispatch' ); ?></button>
 				<?php if ( ! $s['segment_id'] || ! $s['topic_id'] ) : ?>
 					<button class="button" name="connect" value="1"><?php esc_html_e( 'Save and create segment and topic', 'uptouch-dispatch' ); ?></button>
 				<?php endif; ?>
