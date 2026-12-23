@@ -3,7 +3,7 @@ Contributors: uptouchmedia
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.1
+Stable tag: 0.1.2
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,7 +34,7 @@ A Full access key can reach every contact in the Resend account, whichever site 
 
 Contacts imported straight into Resend do not receive newsletters until they are opted in to the site's topic.
 
-Each visitor address can sign up 60 times an hour. Cloudflare is recognised. Behind another proxy, return the visitor's real address from the updp_client_ip filter, or all visitors share one limit.
+Each visitor address can sign up 60 times an hour. An IPv6 network (/64) counts as one address. The whole site sends at most 200 signup confirmation emails an hour, which the updp_signup_emails_per_hour filter changes. Cloudflare is recognised. Behind another proxy, return the visitor's real address from the updp_client_ip filter, or all visitors share one limit.
 
 On a staging or backup copy of the site, signups, sending and cancelling are paused until you confirm in the settings that the copy is now the live site.
 

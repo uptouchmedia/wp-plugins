@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Improves signup limits, request checks and how signup details are saved until they are confirmed.
+- Adds an hourly limit on confirmation emails for the whole site (200, adjustable), with a notice for administrators when it is reached.
+- The confirmation page shows the first name that was entered.
+- The database table is also brought up to date by the first signup, confirmation or hourly job after an update.
+
 ## 0.1.1
 
 - Pauses itself on a staging or backup copy of the site, so a copy can never email real subscribers. A moved site is confirmed with one checkbox in the settings.

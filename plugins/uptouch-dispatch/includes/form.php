@@ -63,6 +63,34 @@ function updp_check_inbox_text() {
 	return __( 'Almost there. Check your inbox in the next few minutes and confirm your subscription.', 'uptouch-dispatch' );
 }
 
+/**
+ * Whether a signup was posted from a page of another site. Requests that carry neither header
+ * are let through, because some browsers and privacy tools remove them.
+ */
+function updp_is_foreign_request() {
+	// WordPress lets "?_method=POST" turn a link or an image address into a REST post.
+	if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
+		return true;
+	}
+	$fetch_site = strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_SEC_FETCH_SITE'] ?? '' ) ) );
+	$origin     = strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_ORIGIN'] ?? '' ) ) );
+	if ( 'cross-site' === $fetch_site ) {
+		return true;
+	}
+	if ( '' === $origin ) {
+		return false;
+	}
+	if ( 'null' === $origin ) {
+		return 'same-origin' !== $fetch_site; // A page with a strict referrer policy sends this.
+	}
+	$ours = array( wp_parse_url( home_url(), PHP_URL_HOST ), wp_parse_url( admin_url(), PHP_URL_HOST ) );
+	return ! in_array( (string) wp_parse_url( $origin, PHP_URL_HOST ), array_map( 'strtolower', array_filter( $ours ) ), true );
+}
+
+function updp_foreign_request_text() {
+	return __( 'This signup did not come from our own page. Please open the page with the form and try again.', 'uptouch-dispatch' );
+}
+
 /*
  * Neither route uses a nonce. Signing up is public and changes nothing until the address owner
  * confirms, and a nonce printed into a cached page would expire and break the form.
@@ -78,6 +106,10 @@ add_action( 'rest_api_init', function () {
 			'source'     => array( 'type' => 'string', 'default' => '' ),
 		),
 		'callback'            => function ( WP_REST_Request $r ) {
+			if ( updp_is_foreign_request() ) {
+				// "subscribed" tells form.js that this is our answer, so it does not post again.
+				return new WP_REST_Response( array( 'subscribed' => false, 'message' => updp_foreign_request_text() ), 403 );
+			}
 			$res = '' !== $r['website'] ? true : updp_signup( $r['email'], $r['first_name'], $r['source'] );
 			return is_wp_error( $res )
 				? new WP_REST_Response( array( 'subscribed' => false, 'message' => $res->get_error_message() ), 400 )
@@ -88,6 +120,9 @@ add_action( 'rest_api_init', function () {
 
 /** The same thing for visitors without JavaScript. */
 function updp_signup_fallback() {
+	if ( updp_is_foreign_request() ) {
+		wp_die( esc_html( updp_foreign_request_text() ), '', array( 'response' => 403 ) );
+	}
 	$in   = array_filter( wp_unslash( $_POST ), 'is_string' ); // phpcs:ignore WordPress.Security.NonceVerification
 	$back = wp_get_referer() ? wp_get_referer() : home_url( '/' );
 	$res  = ! empty( $in['website'] ) ? true : updp_signup( $in['email'] ?? '', $in['first_name'] ?? '', $back );
