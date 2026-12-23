@@ -12,6 +12,7 @@ class H(BaseHTTPRequestHandler):
         p=[unquote(x) for x in urlparse(s.path).path.strip('/').split('/')];m=s.command
         if p[0]=='_state':return s.out(200,S)
         if p[0]=='_fault':S['fault']=b;return s.out(200,{})
+        if p[0]=='_set':S['broadcasts'][b.pop('id')].update(b);return s.out(200,{})
         S['log'].append([m,'/'.join(p),b])
         if s.headers.get('Authorization')!='Bearer re_test':return s.out(401,dict(name='invalid_api_key',message='API key is invalid'))
         f=S['fault'];k=m+' '+p[0]+('/'+p[2] if len(p)>2 else '')
@@ -28,6 +29,9 @@ class H(BaseHTTPRequestHandler):
     def route(s,m,p,b):
         i=str(uuid.uuid4())
         if p[0] in('segments','topics') and m=='POST':S[p[0]][i]=b;return 200,dict(id=i)
+        if p[0] in('segments','topics') and m=='GET':
+            x=S[p[0]].get(p[1]);return (200,dict(x,id=p[1])) if x else (404,dict(message='Not found'))
+        if p[0]=='domains':return 200,dict(object='list',has_more=False,data=[dict(name='example.com',status='verified'),dict(name='new.example',status='pending')])
         if p[0]=='emails':S['emails'].append(b);return 200,dict(id=i)
         if p[0]=='contacts':
             if m=='POST' and len(p)==1:

@@ -16,9 +16,14 @@ document.addEventListener( 'submit', async ( event ) => {
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify( data ),
 		} );
-		const result = await response.json();
-		status.textContent = result.message || form.dataset.error;
-		if ( response.ok ) {
+		const result = await response.json().catch( () => ( {} ) );
+		if ( typeof result.subscribed !== 'boolean' ) {
+			// Not our reply: a security plugin or firewall blocks the REST API. Submit the plain way.
+			HTMLFormElement.prototype.submit.call( form );
+			return;
+		}
+		status.textContent = result.message;
+		if ( result.subscribed ) {
 			form.reset();
 		}
 	} catch ( error ) {
