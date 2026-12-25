@@ -103,6 +103,10 @@ function updp_refresh_state( $id ) {
 	$b = updp_api( 'GET', '/broadcasts/' . rawurlencode( get_post_meta( $id, '_updp_broadcast', true ) ) );
 	if ( is_wp_error( $b ) ) {
 		if ( 404 === updp_error_status( $b ) ) {
+			if ( (int) get_post_meta( $id, '_updp_when', true ) < time() - HOUR_IN_SECONDS ) {
+				// Its time has passed. It may have gone out from another Resend account, so do not offer it again.
+				return new WP_Error( 'updp_unknown', __( 'Resend does not know this newsletter, so it may have gone out from another Resend account. To send it anyway, copy it into a new newsletter.', 'uptouch-dispatch' ) );
+			}
 			updp_clear_state( $id ); // Deleted in Resend before it went out: only unsent ones can be deleted.
 			return true;
 		}

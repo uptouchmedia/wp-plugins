@@ -50,6 +50,7 @@ function updp_missing( $for_newsletter = false ) {
 add_action( 'admin_menu', function () {
 	$parent = 'edit.php?post_type=updp_newsletter';
 	add_submenu_page( $parent, __( 'Subscribers', 'uptouch-dispatch' ), __( 'Subscribers', 'uptouch-dispatch' ), 'manage_options', 'updp-subscribers', 'updp_subscribers_page' );
+	add_submenu_page( $parent, __( 'Import subscribers', 'uptouch-dispatch' ), __( 'Import', 'uptouch-dispatch' ), 'manage_options', 'updp-import', 'updp_import_page' );
 	add_submenu_page( $parent, __( 'Newsletter settings', 'uptouch-dispatch' ), __( 'Settings', 'uptouch-dispatch' ), 'manage_options', 'updp-settings', 'updp_settings_page' );
 } );
 

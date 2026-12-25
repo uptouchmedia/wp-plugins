@@ -21,6 +21,5 @@ Not started. Listed here so the reasons are not lost.
 
 ## Other ideas
 
-- Import existing subscribers, opting them in to the site's topic.
 - Results (delivered, opened, clicked, unsubscribed) inside WordPress.
 - Support for WordPress's personal data export and erase tools.

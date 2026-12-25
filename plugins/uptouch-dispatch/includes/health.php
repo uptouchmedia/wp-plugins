@@ -36,7 +36,7 @@ function updp_saved_version() {
 }
 
 function updp_upgrade_locked() {
-	if ( ! updp_install_table() ) {
+	if ( ! updp_install_table() || ! updp_install_import_table() ) {
 		return; // The version stays old, so the next call tries again.
 	}
 	if ( get_option( 'updp_settings' ) && ! get_option( 'updp_live_site' ) ) {
@@ -97,6 +97,11 @@ add_action( 'admin_notices', function () {
 		/* translators: 1: time span such as "2 hours", 2: error message */
 		echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Newsletter signups had a problem %1$s ago: %2$s The plugin retries every hour.', 'uptouch-dispatch' ), human_time_diff( $problem[0] ), rtrim( $problem[1], '.' ) . '.' ) ) . $link . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput
 	}
+	$import = updp_import_info();
+	if ( 'paused' === $import['state'] && $import['error'] ) {
+		/* translators: %s: error message */
+		echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'The subscriber import stopped: %s', 'uptouch-dispatch' ), $import['error'] ) ) . ' <a href="' . esc_url( updp_import_url() ) . '">' . esc_html__( 'Open the import', 'uptouch-dispatch' ) . '</a></p></div>';
+	}
 	$hit = get_option( 'updp_limit_hit' );
 	if ( is_array( $hit ) && $hit[0] > time() - WEEK_IN_SECONDS ) {
 		/* translators: 1: time span such as "2 hours", 2: number of emails */
@@ -153,6 +158,9 @@ function updp_content_warnings( $post ) {
 			/* translators: %s: the placeholder as typed */
 			$out[] = sprintf( __( '%s will not be filled in. Placeholders look like {{{contact.first_name|there}}}.', 'uptouch-dispatch' ), $tag );
 		}
+	}
+	if ( in_array( updp_import_info()['state'], array( 'running', 'paused' ), true ) ) {
+		$out[] = __( 'The subscriber import is not finished. People who are not added yet will not get this newsletter.', 'uptouch-dispatch' );
 	}
 	$p = new WP_HTML_Tag_Processor( updp_render_content( $post->post_content ) );
 	while ( $p->next_tag( 'a' ) ) {

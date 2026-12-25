@@ -199,5 +199,124 @@ old();
 with cf.ThreadPoolExecutor(6) as ex:rs=list(ex.map(lambda k:su('up%d@example.com'%k).status_code,range(6)))
 ok('update: several at once',rs==[200]*6 and same(row('was@example.com')) and 'You are subscribed' in requests.post(UL).text,rs)
 requests.get(W+'/');ok('page views leave the table alone',(old(),requests.get(W+'/?pagename=x'))[1] is not None and 'pending_at' not in row('was@example.com'));su('z@example.com')
+# import
+clear();IP=A+'edit.php?post_type=updp_newsletter&page=updp-import'
+def nn():return re.search(r'data-nonce="(\w+)"',a.get(IP).text)[1]
+def imp(do,**k):return a.post(P,data=dict(action='updp_import',do=do,_wpnonce=nn(),**k)).text
+def up(content,**k):
+    if isinstance(content,str):content=content.encode()
+    if info()['state']:imp('forget')
+    return html.unescape(a.post(P,data=dict(action='updp_import',do='upload',_wpnonce=nn(),**k),files=dict(csv=('list.csv',content))).text)
+info=lambda:json.loads(php("echo json_encode(updp_import_info());"))
+q=lambda:json.loads(php("global $wpdb;echo json_encode($wpdb->get_results('SELECT email,first_name,state,note FROM '.updp_import_table().' ORDER BY id',ARRAY_A));"))
+who=lambda:{x['email']:x['first_name'] for x in q()}
+how=lambda:{x['email']:x['state'] for x in q()}
+run=lambda s=20:php("updp_import_step(%s);"%s)
+con=lambda e:st()['contacts'].get(e)
+API={'Authorization':'Bearer re_test'}
+def contact(e,uns=False,segs=(),**tp):requests.post(M+'/contacts',headers=API,json=dict(email=e,unsubscribed=uns,segments=[{'id':x} for x in segs],topics=[dict(id=x,subscription=y) for x,y in tp.items()]))
+save(**ids);n=N()
+t=up('Email Address,First Name,Last Name\nImp1@Example.com,Ada,X\nimp2@example.com,"Bo, Jr {{{x}}}",Y\nimp1@example.com,Again,Z\nnot-an-email,N,N\n,E,E\n')
+ok('import: summary','2 people ready to import' in t and 'used once: 1' in t and 'valid address: 2 (not-an-email, (empty))' in t,re.findall('<li>.*?</li>',t));ok('import: columns found',who()=={'imp1@example.com':'Ada','imp2@example.com':'Bo, Jr x'},who())
+ok('import: nothing added before start',(run(),con('imp1@example.com'))[1] is None)
+imp('start');ok('import: consent is required',info()['state']=='ready')
+imp('start',agreed=1);ok('import: started and booked in the background',info()['state']=='running' and php("echo (int)(bool)wp_next_scheduled('updp_import_run');")=='1');run()
+c=con('imp1@example.com');ok('import: added to segment and topic',info()['state']=='done' and c['segments']==[seg] and c['topics']=={top:'opt_in'} and c['first_name']=='Ada',(info(),c))
+ok('import: sends no email',N()==n);w=row('imp1@example.com');ok('import: recorded',w['status']=='imported' and w['confirmed_at'] is None and '2 imported' in a.get(A+'edit.php?post_type=updp_newsletter&page=updp-subscribers').text,w)
+# who must not be touched
+contact('gone@example.com',True);contact('left@example.com',False,[seg],**{top:'opt_out'});contact('other@example.com',False,['S9'],**{ot:'opt_in'});contact('onlist@example.com',False,[seg],**{top:'opt_in'})
+su('waiting@example.com',first_name='Wai');l=link();su('member@example.com',first_name='Mem');requests.post(link());mb=main(row('member@example.com'))
+requests.patch(M+'/contacts/member@example.com/topics',json=[dict(id=top,subscription='opt_out')],headers=API)
+up('email,name\n'+'\n'.join('%s@example.com,New Name'%x for x in('gone','left','other','onlist','member','waiting')));imp('start',agreed=1);run()
+ok('import: outcomes',how()=={'gone@example.com':'unsubscribed','left@example.com':'unsubscribed','other@example.com':'added','onlist@example.com':'already','member@example.com':'unsubscribed','waiting@example.com':'added'},how())
+ok('import: unsubscribed stay unsubscribed',con('gone@example.com')['unsubscribed'] and not con('gone@example.com')['segments'] and con('left@example.com')['topics'][top]=='opt_out' and con('member@example.com')['topics'][top]=='opt_out' and row('gone@example.com') is None)
+c=con('other@example.com');ok('import: other site kept',c['topics']=={ot:'opt_in',top:'opt_in'} and set(c['segments'])=={'S9',seg},c);ok('import: member record unchanged',main(row('member@example.com'))==mb)
+ok('import: full name gives first word',who()['other@example.com']=='New')
+ok('import: open signup still confirms','You are subscribed' in requests.post(l).text and row('waiting@example.com')['status']=='confirmed' and row('waiting@example.com')['first_name']=='Wai',row('waiting@example.com'))
+su('imp1@example.com');requests.post(link());ok('import: later signup keeps the name',row('imp1@example.com')['first_name']=='Ada' and row('imp1@example.com')['status']=='confirmed')
+sql("UPDATE {t} SET pending_at='2020-01-01 00:00:00' WHERE email='imp2@example.com'");php("updp_run_hourly();");w=row('imp2@example.com');ok('import: clean-up keeps imported people',w and w['pending_at'] is None,w)
+# files
+F1={'semicolon':'E-Mail;Vorname\nf1@example.com;Jo\n','tab':'name\temail\nJo\tf1@example.com\n','bom':b'\xef\xbb\xbfemail,first name\r\nf1@example.com,Jo\r\n','utf16':'\ufeffemail\tfirst name\r\nf1@example.com\tJo\r\n'.encode('utf-16-le'),'mac':'email,fname\rf1@example.com,Jo\r','sep':'sep=;\nemail;first_name\nf1@example.com;Jo\n','blank lines':'\n\nemail,first name\n\n,\nf1@example.com,Jo\n','angle':'name,email\nJo,"Jo B <f1@example.com>"\n'}
+for k,v in F1.items():
+    t=up(v);z=who();ok('file: '+k,list(z)==['f1@example.com'] and (z['f1@example.com']=='Jo' or k=='semicolon'),(z,re.findall(r'notice-error"><p>(.*?)<',t)))
+up('email,first name\nz@example.com,Zoë\n'.encode('cp1252'));ok('file: Windows encoding',who()=={'z@example.com':'Zoë'},who())
+up('h1@example.com\nh2@example.com\n');ok('file: no header',list(who())==['h1@example.com','h2@example.com'],who())
+up('state,email,x\nLagos,s1@example.com,1\n',);ok('file: postal state is not a status',list(who())==['s1@example.com'])
+for t,x in((b'PK\x03\x04abc','not a CSV file'),(b'','file is empty'),(b'a\0b','does not look like'),('name\nAda\n','No email addresses were found')):ok('file refused: '+x,x in up(t) and info()['state']=='')
+for k,(h,off,on) in {'status':('Status',['Unsubscribed','cleaned','Bounced'],['subscribed','Active','']),'flag':('unsubscribed',['true','1','yes','2024-01-02'],['false','0','']),'subscribed':('Subscribed',['no','false','0'],['yes','true'])}.items():
+    v=off+on;t=up('email,%s\n'%h+''.join('o%d@example.com,%s\n'%(j,x) for j,x in enumerate(v)));ok('file: unsubscribed left out (%s)'%k,len(who())==len(on) and 'or similar: %d'%len(off) in t,who())
+up('email,status\nd@example.com,subscribed\nd@example.com,unsubscribed\nk@example.com,subscribed\n');ok('file: one unsubscribed row is enough',list(who())==['k@example.com'])
+up('a,b,c\nx1@example.com,Al,y1@example.com\n',email=2,name=1,status=-1);ok('file: chosen columns win',who()=={'y1@example.com':'Al'},who())
+r=a.post(A+'admin-ajax.php',data=dict(action='updp_import_preview',_ajax_nonce=nn(),partial=1),files=dict(part=('p','Name,Email\nAda B,p@example.com\nCut,cu')));d=r.json()['data'];ok('preview',(d['email'],d['name'],d['status'],d['first_word'],len(d['rows']))==(1,0,-1,True,1),r.text)
+# trouble at Resend
+def go(k,pre):up('email\n'+'\n'.join('%s%d@example.com'%(pre,j) for j in range(k)));imp('start',agreed=1)
+go(3,'t');F({'POST contacts':dict(code=500)});run();ok('import: outage leaves people waiting',info()['state']=='running' and info()['error'] and list(how().values()).count('waiting')==3,(info(),how()));run();ok('import: then carries on',set(how().values())=={'added'} and info()['error']=='')
+go(3,'k');F({'GET contacts':dict(code=401)});run();ok('import: key problem pauses',info()['state']=='paused' and 'import stopped' in a.get(A+'index.php').text);imp('start');run();ok('import: continues after pause',info()['state']=='done')
+go(3,'r');F({'POST contacts':dict(code=422)});run();z=how();ok('import: one refusal is reported',info()['state']=='done' and list(z.values())==['failed','added','added'],z);t=a.get(P,params=dict(action='updp_import_report',_wpnonce=nn())).text;ok('import: report','r0@example.com,,failed,injected' in t,t);imp('retry');run();ok('import: retry failed ones',set(how().values())=={'added'})
+go(40,'p')
+with cf.ThreadPoolExecutor(4) as ex:list(ex.map(lambda _:run(1.5),range(4)))
+run();ok('import: overlapping runs add each person once',[x for x in(sum(1 for m,p,b in st()['log'] if m=='POST' and p=='contacts' and b['email']=='p%d@example.com'%j) for j in range(40)) if x!=1]==[])
+go(2,'z');imp('pause');run();ok('import: pause holds',set(how().values())=={'waiting'});
+imp('start');r=a.post(P,data=dict(action='updp_import',do='upload',_wpnonce=nn()),files=dict(csv=('n.csv','email\nnew@example.com')));ok('import: no new file while running','not finished' in r.text and 'new@example.com' not in who());php("do_action('updp_import_run');");ok('import: background run finishes it',info()['state']=='done')
+up('email,first name\nf@example.com,=1+1\n');t=a.get(P,params=dict(action='updp_import_report',_wpnonce=nn())).text;ok('report cannot run formulas',"'=1+1" in t,t)
+php("update_option('updp_live_site','live.example');");imp('start',agreed=1);n=len(st()['log']);php("updp_import_set(['state'=>'running']);");run(3);ok('import: paused on a copy',len(st()['log'])==n and set(how().values())=={'waiting'});php("updp_set_live_site();updp_import_set(['state'=>'done','finished_at'=>1,'agreed_at'=>1,'loaded_at'=>1]);updp_run_hourly();");ok('import: old list is deleted',q()==[] and info()['state']=='')
+ub=requests.Session();ub.get(W+'/wp-login.php');ub.post(W+'/wp-login.php',data=dict(log='au',pwd='pw12345678',testcookie=1))
+ok('import: administrators only',ub.get(IP).status_code==403 and ub.post(P,data=dict(action='updp_import',do='upload')).status_code==403 and ub.post(A+'admin-ajax.php',data=dict(action='updp_import_step')).status_code==403 and a.post(P,data=dict(action='updp_import',do='forget')).status_code==403)
+t0=time.time();t=up('email,first name\n'+''.join('big%d@example.com,N%d\n'%(j,j) for j in range(50000)));ok('file: 50,000 rows','50,000 people ready' in t,t[-300:]);print('     50,000 rows took %.1fs'%(time.time()-t0));t=up('email\n'+''.join('big%d@example.com\n'%j for j in range(50001)));ok('file: too many rows','more than 50,000 rows' in t)
+# import: review
+save(**ids);clear()
+def drop(e):requests.post(M+'/_drop',json=dict(email=e))
+up('email\nback@example.com\n');imp('start',agreed=1);run();drop('back@example.com');up('email,name\nback@example.com,Bea\n');imp('start',agreed=1);run();ok('import: someone deleted at Resend is really added again',how()=={'back@example.com':'added'} and con('back@example.com'),how())
+go(8,'bad');F({'POST contacts':dict(code=422,n=5)});run();ok('import: five refusals pause it',info()['state']=='paused' and sorted(how().values())==['failed']*5+['waiting']*3,(info(),how()))
+F({});requests.post(M+'/_refuse',json=['bad%d@example.com'%j for j in range(5)]);imp('start');run();ok('import: bad addresses at the top do not block the rest',info()['state']=='done' and list(how().values()).count('added')==3,(info(),how()));requests.post(M+'/_refuse',json=[])
+imp('retry');run();ok('import: refused ones can be tried again',set(how().values())=={'added'},how())
+go(7,'slow');F({'POST contacts':dict(code=422,n=9)});[run(0.001) for _ in range(6)];ok('import: refusals count across slow runs',info()['state']=='paused' and list(how().values()).count('failed')==5,(info(),how()));F({})
+go(1,'one');n=len(st()['log']);run();z=[x[:2] for x in st()['log'][n:]];ok('import: two calls for a new person',[x[0] for x in z]==['GET','POST'],z)
+def left(h,v):up('email,%s\n'%h+''.join('v%d@example.com,%s\n'%(j,x) for j,x in enumerate(v)));return sorted(who())
+ok('file: never subscribed',left('Email subscriber status',['Never subscribed','NEVER_SUBSCRIBED','cancelled','Subscribed'])==['v3@example.com'],who())
+ok('file: accepts marketing',left('Accepts Email Marketing',['no','yes'])==['v1@example.com'],who())
+ok('file: unsubscribe link is not a status',len(left('Unsubscribe URL',['https://x.example/u/1','https://x.example/u/2']))==2,who())
+up('email,first name\na@example.com,Zoë\nb@example.com,'.encode()+b'Ren\xe9\n');ok('file: one odd byte does not spoil other names',who()=={'a@example.com':'Zoë','b@example.com':'René'},who())
+up('Owner email,Email\n'+''.join('boss@example.com,%s\n'%x for x in('','c1@example.com','c2@example.com')));ok('file: column called Email wins',sorted(who())==['c1@example.com','c2@example.com'],who())
+up('name,email\n'+'X,\n'*30+'Y,late@example.com\n');ok('file: addresses that start late',sorted(who())==['late@example.com'],who())
+up('email,name\nn@example.com,n@example.com\n');ok('file: an address is not a name',who()=={'n@example.com':''},who())
+imp('forget');r=a.post(P+'?action=updp_import',data=dict(action='updp_import',do='upload',_wpnonce=nn()),files=dict(csv=('big.csv',b'email\n'+b'x'*9500000)));ok('file: larger than the server accepts',r.status_code==200 and 'too large' in r.text and 'action=updp_import"' in a.get(IP).text,(r.status_code,r.text[:200]))
+go(2,'w');i=new('During');ok('review warns while importing','import is not finished' in form(i)[0]);imp('pause');imp('forget');ok('and not after','import is not finished' not in form(i)[0])
+i=new('Moved');_,d=form(i);do(i,d,do='schedule',when='2030-01-02T10:00');requests.post(M+'/_drop',json=dict(broadcast=php("echo get_post_meta(%d,'_updp_broadcast',true);"%i)));php("update_post_meta(%d,'_updp_when',time()-7200);updp_run_hourly();"%i)
+r=form(i)[0];ok('unknown at Resend after its time: cannot be sent again','value="send"' not in r and php("echo get_post_meta(%d,'_updp_state',true);"%i)=='scheduled',re.findall('Status:</strong> (.*?)</p>',r))
+i=new('Undone');_,d=form(i);do(i,d,do='schedule',when='2030-01-02T10:00');requests.post(M+'/_drop',json=dict(broadcast=php("echo get_post_meta(%d,'_updp_broadcast',true);"%i)));ok('deleted at Resend before its time: a draft again','value="send"' in form(i)[0])
+up('"email","first_name","status"\n'+''.join('"fc%d@example.com","%s","%s"\n'%(j,'NULL' if j==0 else 'Ife',x) for j,x in enumerate(['subscribed','subscribed','pending','unsubscribed','bounced','complained','spammed','transactional'])));ok('file: FluentCRM statuses and NULL names',who()=={'fc0@example.com':'','fc1@example.com':'Ife'},who())
+# pasted addresses
+def paste(t):
+    if info()['state']:imp('forget')
+    return html.unescape(imp('paste',people=t))
+for k,(t,want) in {
+ 'commas':('p1@example.com, P2@Example.com,p3@example.com,',{'p1@example.com':'','p2@example.com':'','p3@example.com':''}),
+ 'mixed separators':('p1@example.com;p2@example.com p3@example.com\r\n\r\np4@example.com\tp5@example.com',{'p%d@example.com'%j:'' for j in range(1,6)}),
+ 'names in brackets':('Ada Obi <a@example.com>, "Tunde Ade" <t@example.com>; <n@example.com>',{'a@example.com':'Ada','t@example.com':'Tunde','n@example.com':''}),
+ 'name beside address':("a@example.com, Zoë\nChidi Obi, c@example.com\nO'Neil o@example.com",{'a@example.com':'Zoë','c@example.com':'Chidi','o@example.com':"O'Neil"}),
+ 'Outlook style':('Obi, Ada <a@example.com>',{'a@example.com':'Ada'}),
+ 'heading':('Email, First name\na@example.com, Ada',{'a@example.com':'Ada'}),
+ 'repeat gives the name':('a@example.com, a@example.com\nAda <a@example.com>',{'a@example.com':'Ada'}),
+}.items():paste(t);ok('paste: '+k,who()==want,who())
+t=paste('a@example.com, tunde.example.com, b@@example, Ada <broken>, c@example.com, <script>alert(1)</script>');ok('paste: mistakes are listed',sorted(who())==['a@example.com','c@example.com'] and 'not a valid address: 4 (' in t and all(x in t for x in('b@@example','Ada broken','tunde.example.com','script alert(1)')) and '<script>alert(1)' not in t,re.findall('<li>.*?</li>',t))
+t=paste('hello there');ok('paste: nothing valid','No valid email addresses' in t and info()['state']=='')
+t=paste('a@example.com, typo-example.com');ok('paste: a typo is not a name',who()=={'a@example.com':''} and 'typo-example.com' in t,who())
+contact('pgone@example.com',True);n=N();paste('New Ada <pnew@example.com>, pgone@example.com');run();ok('paste: nothing before consent',con('pnew@example.com') is None);imp('start');ok('paste: consent required',info()['state']=='ready');imp('start',agreed=1);run()
+ok('paste: added, unsubscribed left alone, no email',how()=={'pnew@example.com':'added','pgone@example.com':'unsubscribed'} and con('pnew@example.com')['first_name']=='New' and N()==n,how())
+paste('x1@example.com');imp('start',agreed=1);r=imp('paste',people='x2@example.com');ok('paste: not while an import runs','not finished' in r and list(who())==['x1@example.com']);run()
+ok('paste: administrators only',ub.post(P,data=dict(action='updp_import',do='paste',people='h@example.com')).status_code==403 and a.post(P,data=dict(action='updp_import',do='paste',people='h@example.com')).status_code==403)
+t0=time.time();paste(', '.join('m%d@example.com'%j for j in range(20000)));ok('paste: 20,000 addresses',len(who())==20000);print('     20,000 pasted took %.1fs'%(time.time()-t0));imp('forget')
+# pasted addresses: review
+t=paste('ada@example.com, Ada, subscribed\nbo@example.com, Bo, unsubscribed\ncy@example.com, bounced\nBo <bo@example.com>');ok('paste: status next to an address counts',who()=={'ada@example.com':'Ada'} and 'unsubscribed or similar: 2' in t,(who(),re.findall('Left out[^<]*',t)))
+paste('dee@example.com, subscribed\neve@example.com, active, Eve');ok('paste: a status is not a name',who()=={'dee@example.com':'','eve@example.com':'Eve'},who())
+paste('ada@example.com, NULL\n"bo@example.com","Bo"');ok('paste: NULL is not a name',who()=={'ada@example.com':'','bo@example.com':'Bo'},who())
+paste('Ada <ada@example.com> Tunde Ade <tunde@example.com> <cy@example.com>');ok('paste: nobody lost without commas',who()=={'ada@example.com':'Ada','tunde@example.com':'Tunde','cy@example.com':''},who())
+t=paste('\n\nEmail, First name\nada@example.com, Ada');ok('paste: heading after empty lines',who()=={'ada@example.com':'Ada'} and 'Left out' not in t,re.findall('Left out[^<]*',t))
+up('h1@example.com,Ada,subscribed\nh2@example.com,Bo,unsubscribed\nh3@example.com,Cy,subscribed\n');ok('file: status column without a heading',sorted(who())==['h1@example.com','h3@example.com'],who())
+up('h1@example.com,Ada\nh2@example.com,Active\n');ok('file: names are not taken for a status',len(who())==2,who())
+go(3,'keepme');imp('pause');z=how()
+r=imp('paste',people='other@example.com');ok('paste: does not replace a paused import',how()==z and 'not finished' in r,how())
+r=a.post(P,data=dict(action='updp_import',do='upload',_wpnonce=nn()),files=dict(csv=('n.csv','email\nnew@example.com'))).text;ok('file: does not replace a paused import',how()==z and 'not finished' in r,how());imp('forget')
 print('failures',bad)
 sys.exit(1 if bad else 0)

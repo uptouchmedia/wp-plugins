@@ -78,15 +78,16 @@ function updp_error_status( $error ) {
  * Resend holds one contact per address across the whole account, so an address may already
  * exist because of another site.
  *
+ * @param array|WP_Error|null $contact What Resend said about this address, if just asked. Null: ask.
  * @return true|WP_Error
  */
-function updp_sync_contact( $email, $first_name ) {
+function updp_sync_contact( $email, $first_name, $contact = null ) {
 	$s = updp_settings();
 	if ( ! $s['segment_id'] || ! $s['topic_id'] ) {
 		return new WP_Error( 'updp_not_connected', __( 'This site has no Resend segment and topic yet. Use “Create segment and topic” in Settings.', 'uptouch-dispatch' ) );
 	}
 	$path     = '/contacts/' . rawurlencode( $email );
-	$contact  = updp_api( 'GET', $path );
+	$contact  = null === $contact ? updp_api( 'GET', $path ) : $contact;
 	$opted_in = array( array( 'id' => $s['topic_id'], 'subscription' => 'opt_in' ) );
 
 	if ( is_wp_error( $contact ) ) {

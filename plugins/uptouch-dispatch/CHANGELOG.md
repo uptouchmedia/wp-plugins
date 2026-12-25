@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Import existing subscribers from a CSV file (Newsletters → Import). Columns are recognised and can be changed, nothing is added before you check a summary, and the import carries on in the background.
+- Or paste addresses, separated by commas or one per line, with or without first names.
+- People who unsubscribed, in the file or in Resend, are left alone. A report shows what happened to each address.
+- A scheduled newsletter that Resend no longer knows after its time has passed is not offered for sending again.
+
 ## 0.1.2
 
 - Improves signup limits, request checks and how signup details are saved until they are confirmed.

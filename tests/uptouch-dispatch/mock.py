@@ -13,6 +13,8 @@ class H(BaseHTTPRequestHandler):
         if p[0]=='_state':return s.out(200,S)
         if p[0]=='_fault':S['fault']=b;return s.out(200,{})
         if p[0]=='_set':S['broadcasts'][b.pop('id')].update(b);return s.out(200,{})
+        if p[0]=='_drop':S['contacts'].pop(b.get('email'),0);S['broadcasts'].pop(b.get('broadcast'),0);return s.out(200,{})
+        if p[0]=='_refuse':S['refuse']=b;return s.out(200,{})
         S['log'].append([m,'/'.join(p),b])
         if s.headers.get('Authorization')!='Bearer re_test':return s.out(401,dict(name='invalid_api_key',message='API key is invalid'))
         f=S['fault'];k=m+' '+p[0]+('/'+p[2] if len(p)>2 else '')
@@ -34,6 +36,7 @@ class H(BaseHTTPRequestHandler):
         if p[0]=='domains':return 200,dict(object='list',has_more=False,data=[dict(name='example.com',status='verified'),dict(name='new.example',status='pending')])
         if p[0]=='emails':S['emails'].append(b);return 200,dict(id=i)
         if p[0]=='contacts':
+            if m=='POST' and len(p)==1 and b['email'] in S.get('refuse',[]):return 422,dict(message='refused')
             if m=='POST' and len(p)==1:
                 S['contacts'][b['email']]=dict(id=i,email=b['email'],first_name=b.get('first_name'),unsubscribed=b['unsubscribed'],segments=[x['id'] for x in b['segments']],topics={x['id']:x['subscription'] for x in b['topics']});return 200,dict(id=i)
             c=S['contacts'].get(p[1])
@@ -46,6 +49,7 @@ class H(BaseHTTPRequestHandler):
                     assert isinstance(b,list)
                     for x in b:c['topics'][x['id']]=x['subscription']
                 return 200,dict(object='list',has_more=False,data=[dict(id=t,name=v['name'],subscription=c['topics'].get(t,v['default_subscription'])) for t,v in S['topics'].items()])
+            if p[2]=='segments' and m=='GET':return 200,dict(object='list',has_more=False,data=[dict(id=x) for x in c['segments']])
             if p[2]=='segments':
                 if p[3] not in c['segments']:c['segments'].append(p[3])
                 return 200,dict(id=p[3])
