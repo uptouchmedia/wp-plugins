@@ -3,7 +3,7 @@ Contributors: uptouchmedia
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.2
+Stable tag: 0.2.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,6 +16,7 @@ Several sites can share one Resend account. Each site gets its own segment (its 
 * Signup form as a block or the [newsletter_form] shortcode. It works without JavaScript and on cached pages.
 * Double opt-in. Opening the link in the confirmation email shows a button, and only pressing it confirms, so mail scanners that open links cannot subscribe anyone.
 * Newsletters are written in the block editor, or started from a published post with "Make newsletter".
+* Import of an existing list from a CSV file or pasted addresses.
 * A review screen with a preview, test sends, scheduling in the site's time zone, and sending.
 
 The plugin sends subscriber names and addresses, and the newsletters themselves, to Resend (https://resend.com). It checks GitHub for new versions along with WordPress's own update checks.
@@ -32,7 +33,7 @@ define( 'UPDP_RESEND_API_KEY', 're_...' );
 
 A Full access key can reach every contact in the Resend account, whichever site it was made for.
 
-Contacts imported straight into Resend do not receive newsletters until they are opted in to the site's topic.
+To bring an existing list, use Newsletters → Import with a CSV file or pasted addresses. It adds people to this site's segment and topic, sends them no email, and leaves alone anyone who unsubscribed. Import only people who agreed to hear from this site. Contacts imported straight into Resend do not receive newsletters until they are opted in to the site's topic.
 
 Each visitor address can sign up 60 times an hour. An IPv6 network (/64) counts as one address. The whole site sends at most 200 signup confirmation emails an hour, which the updp_signup_emails_per_hour filter changes. Cloudflare is recognised. Behind another proxy, return the visitor's real address from the updp_client_ip filter, or all visitors share one limit.
 

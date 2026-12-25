@@ -87,6 +87,11 @@ function updp_visitor_key( $ip ) {
 	return bin2hex( substr( $bytes, 0, 8 ) ) . '/64';
 }
 
+/** A first name as it may appear in an email: short, plain, and without placeholder brackets. */
+function updp_clean_name( $name ) {
+	return mb_substr( trim( str_replace( array( '{', '}' ), '', sanitize_text_field( $name ) ) ), 0, 60 );
+}
+
 /** The page a signup came from, if it is on this site, without the query string or fragment. */
 function updp_clean_source( $source ) {
 	$url  = wp_parse_url( trim( (string) $source ) );
@@ -110,7 +115,7 @@ function updp_clean_source( $source ) {
 function updp_signup( $email, $first_name, $source ) {
 	global $wpdb;
 	$email      = strtolower( trim( sanitize_email( $email ) ) );
-	$first_name = mb_substr( trim( str_replace( array( '{', '}' ), '', sanitize_text_field( $first_name ) ) ), 0, 60 );
+	$first_name = updp_clean_name( $first_name );
 	if ( ! is_email( $email ) || strlen( $email ) > 191 ) {
 		return new WP_Error( 'updp_email', __( 'Please enter a valid email address.', 'uptouch-dispatch' ) );
 	}
@@ -254,9 +259,9 @@ function updp_accept_request( $row ) {
 	global $wpdb;
 	// phpcs:disable WordPress.DB.PreparedSQL
 	// The order matters: MySQL uses the new value of a column in the parts after it. A confirmed
-	// person who signs up again without a name keeps the one they confirmed before.
+	// or imported person who signs up again without a name keeps the one they had.
 	$wpdb->query( $wpdb->prepare(
-		'UPDATE ' . updp_table() . " SET first_name = CASE WHEN status = 'confirmed' AND pending_name = '' THEN first_name ELSE pending_name END,
+		'UPDATE ' . updp_table() . " SET first_name = CASE WHEN status <> 'pending' AND pending_name = '' THEN first_name ELSE pending_name END,
 		source = pending_source, requested_at = pending_at, status = 'confirmed', confirmed_at = %s, token_hash = '', synced = 0, sync_error = '',
 		pending_name = '', pending_source = '', pending_at = NULL WHERE id = %d AND token_hash = %s AND pending_at IS NOT NULL",
 		current_time( 'mysql', true ),
@@ -308,6 +313,7 @@ function updp_run_hourly() {
 	updp_upgrade();
 	updp_retry_signups();
 	updp_refresh_unfinished();
+	updp_import_hourly();
 	updp_unlock( 0 );
 }
 
@@ -332,8 +338,8 @@ function updp_retry_signups() {
 		}
 	}
 	$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . updp_table() . " WHERE status = 'pending' AND COALESCE(pending_at, requested_at) < %s", $ago( 30 ) ) );
-	// A confirmed subscriber stays. Only the newer request that nobody confirmed is dropped.
-	$wpdb->query( $wpdb->prepare( 'UPDATE ' . updp_table() . " SET token_hash = '', pending_name = '', pending_source = '', pending_at = NULL WHERE status = 'confirmed' AND pending_at < %s", $ago( 30 ) ) );
+	// A confirmed or imported subscriber stays. Only the newer request that nobody confirmed is dropped.
+	$wpdb->query( $wpdb->prepare( 'UPDATE ' . updp_table() . " SET token_hash = '', pending_name = '', pending_source = '', pending_at = NULL WHERE status <> 'pending' AND pending_at < %s", $ago( 30 ) ) );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND CAST(option_value AS SIGNED) < %d", $wpdb->esc_like( 'updp_rl_' ) . '%', time() * 1000000 ) );
 	// phpcs:enable
 }
@@ -356,16 +362,18 @@ function updp_subscribers_page() {
 	// phpcs:disable WordPress.DB.PreparedSQL
 	$total     = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . updp_table() );
 	$confirmed = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . updp_table() . " WHERE status = 'confirmed'" );
+	$imported  = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . updp_table() . " WHERE status = 'imported'" );
 	$unsynced  = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . updp_table() . " WHERE status = 'confirmed' AND synced = 0" );
 	$rows      = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . updp_table() . " ORDER BY CASE WHEN status = 'pending' THEN COALESCE(pending_at, requested_at) ELSE requested_at END DESC, id DESC LIMIT %d OFFSET %d", $per, ( $page - 1 ) * $per ) );
 	// phpcs:enable
 	?>
 	<div class="wrap">
-		<h1><?php esc_html_e( 'Subscribers', 'uptouch-dispatch' ); ?></h1>
+		<h1 class="wp-heading-inline"><?php esc_html_e( 'Subscribers', 'uptouch-dispatch' ); ?></h1>
+		<a class="page-title-action" href="<?php echo esc_url( updp_import_url() ); ?>"><?php esc_html_e( 'Add subscribers', 'uptouch-dispatch' ); ?></a>
 		<p>
 			<?php
-			/* translators: 1: confirmed signups, 2: waiting signups */
-			printf( esc_html__( '%1$d confirmed, %2$d waiting to confirm.', 'uptouch-dispatch' ), (int) $confirmed, (int) ( $total - $confirmed ) );
+			/* translators: 1: confirmed signups, 2: imported people, 3: waiting signups */
+			printf( esc_html__( '%1$d confirmed, %2$d imported, %3$d waiting to confirm.', 'uptouch-dispatch' ), (int) $confirmed, (int) $imported, (int) ( $total - $confirmed - $imported ) );
 			echo ' ' . esc_html__( 'This is the signup record for this site. Unsubscribes are kept in Resend and are respected on every send.', 'uptouch-dispatch' );
 			?>
 		</p>
@@ -386,12 +394,13 @@ function updp_subscribers_page() {
 			<?php endif; ?>
 			<?php
 			foreach ( $rows as $r ) :
-				$waiting = 'confirmed' !== $r->status && $r->pending_at;
+				$waiting = 'pending' === $r->status && $r->pending_at;
+				$labels  = array( 'confirmed' => __( 'Confirmed', 'uptouch-dispatch' ), 'imported' => __( 'Imported', 'uptouch-dispatch' ) );
 				?>
 				<tr>
 					<td><?php echo esc_html( $r->email ); ?></td>
 					<td><?php echo esc_html( $waiting ? $r->pending_name : $r->first_name ); ?></td>
-					<td><?php echo 'confirmed' === $r->status ? esc_html__( 'Confirmed', 'uptouch-dispatch' ) : esc_html__( 'Waiting to confirm', 'uptouch-dispatch' ); ?>
+					<td><?php echo esc_html( $labels[ $r->status ] ?? __( 'Waiting to confirm', 'uptouch-dispatch' ) ); ?>
 						<?php if ( $r->sync_error ) : ?><br><small><?php echo esc_html( $r->sync_error ); ?></small><?php endif; ?></td>
 					<td><?php echo esc_html( get_date_from_gmt( $waiting ? $r->pending_at : $r->requested_at, get_option( 'date_format' ) . ' ' . get_option( 'time_format' ) ) ); ?></td>
 					<td><?php echo esc_html( $waiting ? $r->pending_source : $r->source ); ?></td>
