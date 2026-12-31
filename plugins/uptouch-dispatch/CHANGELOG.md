@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Emails no longer start with the brand name. A logo is still shown if one is set.
+- Sent and scheduled newsletters are no longer listed as drafts, including those from before this version. They have their own filters in the list.
+
 ## 0.2.0
 
 - Import existing subscribers from a CSV file (Newsletters → Import). Columns are recognised and can be changed, nothing is added before you check a summary, and the import carries on in the background.

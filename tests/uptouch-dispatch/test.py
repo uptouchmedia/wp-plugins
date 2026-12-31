@@ -73,7 +73,7 @@ i=new('Refused');_,d=form(i);F({'POST broadcasts/send':dict(code=422)});r=do(i,d
 # schedule
 i=new('Later');_,d=form(i);ok('past refused','in the future' in do(i,d,do='schedule',when='2020-01-01T10:00'))
 r=do(i,d,do='schedule',when='2030-01-02T10:00');z=[x for x in st()['broadcasts'].values() if x['subject']=='Later'];ok('schedule in Lagos time',z and z[0]['scheduled_at']=='2030-01-02T09:00:00.000Z' and 'Scheduled for' in r,z)
-r=php("wp_trash_post(%d);"%i);ok('cannot trash scheduled',php("echo get_post_status(%d);"%i)=='draft')
+r=php("wp_trash_post(%d);"%i);ok('cannot trash scheduled',php("echo get_post_status(%d);"%i)=='updp_scheduled')
 do(i,d,do='cancel');ok('cancel',not [x for x in st()['broadcasts'].values() if x['subject']=='Later'])
 # access
 php("wp_insert_user(['user_login'=>'au','user_pass'=>'pw12345678','user_email'=>'au@example.com','role'=>'author']);")
@@ -101,7 +101,7 @@ open('body2.txt','w').write('<!-- wp:paragraph --><p>Hi {{first_name}}</p><!-- /
 i=new('Warn');ok('clean one has no warnings','will not be filled in' not in form(i)[0]);php("wp_update_post(wp_slash(['ID'=>%d,'post_content'=>file_get_contents('body2.txt')]));"%i);t=form(i)[0];ok('content warnings','{{first_name}} will not be filled in' in t and 'over 100 KB' in t and 'does not go anywhere' in t)
 # scheduled one goes out, then the hourly job notices
 i=new('Due');_,d=form(i);do(i,d,do='schedule',when='2030-01-02T10:00');bid=php("echo get_post_meta(%d,'_updp_broadcast',true);"%i)
-php("wp_delete_post(%d,true);"%i);ok('cannot delete scheduled',php("echo get_post_status(%d);"%i)=='draft')
+php("wp_delete_post(%d,true);"%i);ok('cannot delete scheduled',php("echo get_post_status(%d);"%i)=='updp_scheduled')
 requests.post(M+'/_set',json=dict(id=bid,status='sent',sent_at='2026-01-01 10:00:00+00'));php("update_post_meta(%d,'_updp_when',time()-60);updp_run_hourly();"%i);ok('hourly marks it sent',php("echo get_post_meta(%d,'_updp_state',true);"%i)=='sent')
 # a copy of the site
 i=new('OnCopy');j=new('SchedCopy');_,d=form(j);do(j,d,do='schedule',when='2030-01-02T10:00');_,d=form(i);php("update_option('updp_live_site','live.example');");n=len(st()['log']);c=len(st()['broadcasts'])
@@ -318,5 +318,19 @@ up('h1@example.com,Ada\nh2@example.com,Active\n');ok('file: names are not taken 
 go(3,'keepme');imp('pause');z=how()
 r=imp('paste',people='other@example.com');ok('paste: does not replace a paused import',how()==z and 'not finished' in r,how())
 r=a.post(P,data=dict(action='updp_import',do='upload',_wpnonce=nn()),files=dict(csv=('n.csv','email\nnew@example.com'))).text;ok('file: does not replace a paused import',how()==z and 'not finished' in r,how());imp('forget')
+# header and status
+clear();save(**ids);i=new('Plain top');_,d=form(i);do(i,d,do='test',test_to='me@example.com');e=st()['emails'][-1]['html'];ok('no brand name at the top',e.count('FluideMinds')==1 and e.index('FluideMinds')>e.index('example.com'),e.count('FluideMinds'))
+save(logo='https://example.com/logo.png',**ids);do(i,form(i)[1],do='test',test_to='me@example.com');ok('a logo is still shown','https://example.com/logo.png' in st()['emails'][-1]['html']);save(**ids)
+ps=lambda i:php("echo get_post_status(%d);"%i)
+L=A+'edit.php?post_type=updp_newsletter'
+def lrow(i):return re.search(r'<tr id="post-%d".*?</tr>'%i,a.get(L+'&s=Plain').text,re.S)[0]
+ok('draft before sending',ps(i)=='draft' and "post-state'>Draft" in lrow(i).replace('"',"'"));c0=php("echo get_post_field('post_content',%d);"%i)
+do(i,form(i)[1],do='send',confirm=1);r=lrow(i);ok('sent is not a draft',ps(i)=='updp_sent' and 'post-state' not in r and 'Sent ' in r,(ps(i),r[:900]))
+t=a.get(L).text;ok('list has a Sent filter','post_status=updp_sent' in t);t=a.get(L+'&post_status=draft').text;ok('not among the drafts','id="post-%d"'%i not in t);ok('content untouched',php("echo get_post_field('post_content',%d);"%i)==c0)
+for how_,c in {'saving':"wp_update_post(['ID'=>%d,'post_status'=>'draft','post_title'=>'Plain top']);",'quick edit':"wp_update_post(['ID'=>%d,'post_status'=>'pending']);",'bin and back':"wp_trash_post(%d);wp_untrash_post(get_posts(['post_type'=>'updp_newsletter','post_status'=>'trash','numberposts'=>1])[0]->ID);"}.items():php("wp_set_current_user(1);"+c%i);ok('still sent after '+how_,ps(i)=='updp_sent',ps(i))
+i=new('Plain later');_,d=form(i);do(i,d,do='schedule',when='2030-01-02T10:00');ok('scheduled status',ps(i)=='updp_scheduled');r=php("wp_trash_post(%d);"%i);ok('scheduled still cannot be trashed',ps(i)=='updp_scheduled');do(i,form(i)[1],do='cancel');ok('cancelled is a draft again',ps(i)=='draft' and 'value="send"' in form(i)[0])
+do(i,form(i)[1],do='schedule',when='2030-01-02T10:00');requests.post(M+'/_set',json=dict(id=php("echo get_post_meta(%d,'_updp_broadcast',true);"%i),status='sent',sent_at='2026-01-01 10:00:00+00'));php("update_post_meta(%d,'_updp_when',time()-60);updp_run_hourly();"%i);ok('hourly job moves scheduled to sent',ps(i)=='updp_sent')
+php("global $wpdb;$wpdb->update($wpdb->posts,['post_status'=>'draft'],['ID'=>%d]);update_option('updp_version','0.2.0');"%i);a.get(A+'index.php');ok('older sent newsletters are corrected',ps(i)=='updp_sent')
+ok('sent newsletters are not public',requests.get(W+'/index.php?rest_route=/wp/v2/upnl_newsletter/%d'%i).status_code==404 and requests.get(W+'/index.php?rest_route=/wp/v2/updp_newsletter/%d'%i).status_code in(401,403) and requests.get(W+'/index.php?rest_route=/wp/v2/updp_newsletter').json()==[] and 'link</a>' not in requests.get(W+'/?p=%d&post_type=updp_newsletter'%i).text)
 print('failures',bad)
 sys.exit(1 if bad else 0)

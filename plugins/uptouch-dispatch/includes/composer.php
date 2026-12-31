@@ -33,6 +33,62 @@ add_action( 'init', function () {
 	) );
 } );
 
+/** WordPress's own status for a newsletter, from what happened to it. */
+function updp_post_status( $id ) {
+	$statuses = array( 'sent' => 'updp_sent', 'scheduled' => 'updp_scheduled' );
+	return $statuses[ get_post_meta( $id, '_updp_state', true ) ] ?? 'draft';
+}
+
+add_action( 'init', function () {
+	$shown = array( 'protected' => true, 'exclude_from_search' => false, 'show_in_admin_all_list' => true, 'show_in_admin_status_list' => true );
+	register_post_status( 'updp_sent', $shown + array(
+		'label'       => __( 'Sent', 'uptouch-dispatch' ),
+		/* translators: %s: number of newsletters */
+		'label_count' => _n_noop( 'Sent <span class="count">(%s)</span>', 'Sent <span class="count">(%s)</span>', 'uptouch-dispatch' ),
+	) );
+	register_post_status( 'updp_scheduled', $shown + array(
+		'label'       => __( 'Scheduled', 'uptouch-dispatch' ),
+		/* translators: %s: number of newsletters */
+		'label_count' => _n_noop( 'Scheduled <span class="count">(%s)</span>', 'Scheduled <span class="count">(%s)</span>', 'uptouch-dispatch' ),
+	) );
+} );
+
+/**
+ * Bring the post's status in line. Written directly, because wp_update_post() would also filter the
+ * content again, and in the hourly job it would do so without anyone's permissions.
+ */
+function updp_sync_post_status( $id ) {
+	global $wpdb;
+	$post = get_post( $id );
+	$want = updp_post_status( $id );
+	if ( ! $post || 'updp_newsletter' !== $post->post_type || $want === $post->post_status || in_array( $post->post_status, array( 'trash', 'auto-draft' ), true ) ) {
+		return;
+	}
+	$old = $post->post_status;
+	$wpdb->update( $wpdb->posts, array( 'post_status' => $want ), array( 'ID' => $post->ID ) );
+	clean_post_cache( $post->ID );
+	wp_transition_post_status( $want, $old, get_post( $post->ID ) );
+}
+
+foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $updp_hook ) {
+	add_action( $updp_hook, function ( $meta_id, $post_id, $key ) {
+		if ( '_updp_state' === $key ) {
+			updp_sync_post_status( $post_id );
+		}
+	}, 10, 3 );
+}
+
+/** Quick Edit, the editor and restoring from the bin would all turn a sent newsletter back into a draft. */
+add_filter( 'wp_insert_post_data', function ( $data, $postarr ) {
+	if ( 'updp_newsletter' === $data['post_type'] && ! empty( $postarr['ID'] ) && ! in_array( $data['post_status'], array( 'trash', 'auto-draft' ), true ) ) {
+		$status = updp_post_status( (int) $postarr['ID'] );
+		if ( 'draft' !== $status ) {
+			$data['post_status'] = $status;
+		}
+	}
+	return $data;
+}, 10, 2 );
+
 /** Only blocks that survive in an email. */
 add_filter( 'allowed_block_types_all', function ( $allowed, $context ) {
 	if ( empty( $context->post ) || 'updp_newsletter' !== $context->post->post_type ) {
@@ -47,8 +103,10 @@ add_action( 'enqueue_block_editor_assets', function () {
 		return;
 	}
 	wp_enqueue_script( 'updp-editor', UPDP_URL . 'assets/editor.js', array( 'wp-plugins', 'wp-editor', 'wp-element', 'wp-components', 'wp-data', 'wp-core-data' ), UPDP_VERSION, true );
-	wp_localize_script( 'updp-editor', 'updpEditor', array( 'reviewUrl' => admin_url( 'admin.php?page=updp-review&post=' ) ) );
-	wp_add_inline_style( 'wp-edit-post', '.editor-post-publish-button__button{display:none!important}' );
+	$state = get_the_ID() ? get_post_meta( get_the_ID(), '_updp_state', true ) : '';
+	wp_localize_script( 'updp-editor', 'updpEditor', array( 'reviewUrl' => admin_url( 'admin.php?page=updp-review&post=' ), 'state' => $state ) );
+	// The editor has no name for our own statuses and would show an empty row. The panel says it instead.
+	wp_add_inline_style( 'wp-edit-post', '.editor-post-publish-button__button{display:none!important}' . ( $state ? '.editor-post-panel__row:has(.editor-post-status){display:none}' : '' ) );
 } );
 
 add_filter( 'enter_title_here', function ( $text, $post ) {
