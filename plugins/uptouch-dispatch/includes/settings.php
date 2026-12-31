@@ -223,10 +223,10 @@ function updp_settings_page() {
 			<h2><?php esc_html_e( 'Sender and branding', 'uptouch-dispatch' ); ?></h2>
 			<table class="form-table" role="presentation">
 				<?php
-				$row( 'brand', __( 'Brand name', 'uptouch-dispatch' ), __( 'Shown as the sender and in the email header.', 'uptouch-dispatch' ) );
+				$row( 'brand', __( 'Brand name', 'uptouch-dispatch' ), __( 'Shown as the sender, and in the footer.', 'uptouch-dispatch' ) );
 				$row( 'from_email', __( 'From address', 'uptouch-dispatch' ), __( 'Must be on a domain you have verified in Resend.', 'uptouch-dispatch' ), 'email' );
 				$row( 'reply_to', __( 'Reply-to address', 'uptouch-dispatch' ), __( 'Optional.', 'uptouch-dispatch' ), 'email' );
-				$row( 'logo', __( 'Logo URL', 'uptouch-dispatch' ), __( 'Optional. PNG or JPG; many mail apps do not show SVG.', 'uptouch-dispatch' ), 'url' );
+				$row( 'logo', __( 'Logo URL', 'uptouch-dispatch' ), __( 'Optional, shown at the top of every email. PNG or JPG; many mail apps do not show SVG.', 'uptouch-dispatch' ), 'url' );
 				$row( 'accent', __( 'Accent colour', 'uptouch-dispatch' ), __( 'Links and buttons.', 'uptouch-dispatch' ), 'color' );
 				?>
 				<tr>

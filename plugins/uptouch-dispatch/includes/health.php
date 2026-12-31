@@ -42,6 +42,10 @@ function updp_upgrade_locked() {
 	if ( get_option( 'updp_settings' ) && ! get_option( 'updp_live_site' ) ) {
 		updp_set_live_site();
 	}
+	// Up to 0.2.0, sent and scheduled newsletters stayed drafts.
+	foreach ( get_posts( array( 'post_type' => 'updp_newsletter', 'post_status' => array( 'draft', 'pending', 'private' ), 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => '_updp_state' ) ) as $id ) { // phpcs:ignore WordPress.DB.SlowDBQuery
+		updp_sync_post_status( $id );
+	}
 	update_option( 'updp_version', UPDP_VERSION, false );
 }
 

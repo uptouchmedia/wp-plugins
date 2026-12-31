@@ -91,20 +91,22 @@ function updp_render_content( $content ) {
  */
 function updp_layout( $title, $body, $footer, $preview = '' ) {
 	$s      = updp_settings();
-	$header = $s['logo']
-		? sprintf( '<img src="%s" alt="%s" height="40" style="height:40px;width:auto;border:0;">', esc_url( $s['logo'] ), esc_attr( $s['brand'] ) )
-		: '<strong style="font-size:18px;">' . esc_html( $s['brand'] ) . '</strong>';
 	$hidden = $preview
 		? '<div style="display:none;max-height:0;overflow:hidden;">' . esc_html( $preview ) . str_repeat( '&#847;&zwnj;&nbsp;', 60 ) . '</div>'
 		: '';
 	$font   = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
 
+	// Nothing above the content unless there is a logo.
+	$header = $s['logo']
+		? sprintf( '<tr><td style="padding:28px 32px 0;%scolor:#222222;"><img src="%s" alt="%s" height="40" style="height:40px;width:auto;border:0;"></td></tr>', $font, esc_url( $s['logo'] ), esc_attr( $s['brand'] ) )
+		: '';
+
 	return '<!DOCTYPE html><html lang="' . esc_attr( get_bloginfo( 'language' ) ) . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . esc_html( $title ) . '</title></head>'
 		. '<body style="margin:0;padding:0;background:#f4f4f4;">' . $hidden
 		. '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;"><tr><td align="center" style="padding:24px 12px;">'
 		. '<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:8px;">'
-		. '<tr><td style="padding:28px 32px 0;' . $font . 'color:#222222;">' . $header . '</td></tr>'
-		. '<tr><td style="padding:24px 32px 20px;' . $font . 'font-size:16px;line-height:1.6;color:#222222;">' . $body . '</td></tr>'
+		. $header
+		. '<tr><td style="padding:' . ( $header ? '24px' : '32px' ) . ' 32px 20px;' . $font . 'font-size:16px;line-height:1.6;color:#222222;">' . $body . '</td></tr>'
 		. '<tr><td style="padding:20px 32px 28px;border-top:1px solid #eeeeee;' . $font . 'font-size:13px;line-height:1.6;color:#666666;">' . $footer . '</td></tr>'
 		. '</table></td></tr></table></body></html>';
 }

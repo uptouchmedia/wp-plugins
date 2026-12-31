@@ -3,7 +3,7 @@
  * Plugin Name:       Uptouch Dispatch
  * Plugin URI:        https://github.com/uptouchmedia/wp-plugins/tree/main/plugins/uptouch-dispatch
  * Description:       Newsletters for your own sites: signup forms, double opt-in and a composer in the block editor, delivered by Resend.
- * Version:           0.2.0
+ * Version:           0.2.1
  * Requires at least: 6.6
  * Requires PHP:      7.4
  * Author:            Uptouch Media
@@ -15,7 +15,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'UPDP_VERSION', '0.2.0' );
+define( 'UPDP_VERSION', '0.2.1' );
 define( 'UPDP_DIR', plugin_dir_path( __FILE__ ) );
 define( 'UPDP_URL', plugin_dir_url( __FILE__ ) );
 

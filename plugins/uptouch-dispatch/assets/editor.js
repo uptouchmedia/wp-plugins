@@ -23,6 +23,8 @@
 		};
 
 		return el( wp.editor.PluginPostStatusInfo, null, el( 'div', { style: { width: '100%' } },
+			window.updpEditor.state === 'sent' && el( 'p', null, el( 'strong', null, 'This newsletter was sent. Changes made here do not reach anyone.' ) ),
+			window.updpEditor.state === 'scheduled' && el( 'p', null, el( 'strong', null, 'This newsletter is scheduled. To change it, cancel the schedule first.' ) ),
 			el( 'p', null, 'The title is the email subject.' ),
 			el( TextControl, {
 				label: 'Preview text',
